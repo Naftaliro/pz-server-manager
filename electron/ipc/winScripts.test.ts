@@ -159,6 +159,23 @@ function waitFor(check: () => boolean, ms = 45000): Promise<boolean> {
   })
 }
 
+// The stand-in app is cmd.exe under another name, so tasklist would also count a copy left
+// running by an earlier run that failed. Only a copy started from this test's own folder counts,
+// and cleanup stops only those, after the updater script has finished (it deletes itself), so a
+// late relaunch can't outlive the test and fool the next run
+function runningFrom(dir: string, exe: string): boolean {
+  return execFileSync('tasklist', ['/FI', `IMAGENAME eq ${exe}`, '/NH']).toString().includes(exe) && existsSync(join(dir, exe))
+}
+
+async function stopCopiesUnder(dir: string, scriptPath: string): Promise<void> {
+  await waitFor(() => !existsSync(scriptPath), 20000)
+  const literal = dir.replace(/'/g, "''") + '\\'
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('${literal}', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`])
+  } catch { /* already gone */ }
+}
+
 // GitHub's build machines already run consoles in UTF-8, which hides the old bug. A typical
 // PC starts them in an older code page, so force 437 (US) on the window titles we use
 function legacyConsole(title: string): () => void {
@@ -236,14 +253,12 @@ describe.runIf(process.platform === 'win32')('on Windows', () => {
       env: { ...process.env, ...cmd.env }, detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true,
     }).unref()
 
-    const running = () => execFileSync('tasklist', ['/FI', `IMAGENAME eq ${exe}`, '/NH']).toString().includes(exe)
     try {
-      expect(await waitFor(running)).toBe(true)
-      expect(readFileSync(join(appDir, 'resources', 'app.asar'), 'utf-8')).toBe('new')
+      expect(await waitFor(() => runningFrom(appDir, exe) && readFileSync(join(appDir, 'resources', 'app.asar'), 'utf-8') === 'new')).toBe(true)
       expect(await waitFor(() => !existsSync(scriptPath), 10000)).toBe(true)
     } finally {
       restore()
-      try { execFileSync('taskkill', ['/IM', exe, '/F']) } catch { /* not running */ }
+      await stopCopiesUnder(base, scriptPath)
     }
   }, 90000)
 
@@ -263,14 +278,12 @@ describe.runIf(process.platform === 'win32')('on Windows', () => {
     spawn('cmd.exe', [cmd.args], {
       env: { ...process.env, ...cmd.env }, detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true,
     }).unref()
-    const running = () => execFileSync('tasklist', ['/FI', `IMAGENAME eq ${newExe}`, '/NH']).toString().includes(newExe)
     try {
-      expect(await waitFor(running)).toBe(true)
-      expect(existsSync(join(appDir, newExe))).toBe(true)
+      expect(await waitFor(() => runningFrom(appDir, newExe))).toBe(true)
       expect(existsSync(join(appDir, oldExe))).toBe(false)
       expect(readFileSync(join(appDir, 'resources', 'app.asar'), 'utf-8')).toBe('new')
     } finally {
-      try { execFileSync('taskkill', ['/IM', newExe, '/F']) } catch { /* not running */ }
+      await stopCopiesUnder(base, scriptPath)
     }
   }, 90000)
 })
