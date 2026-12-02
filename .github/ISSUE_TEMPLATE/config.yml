@@ -9,3 +9,6 @@ contact_links:
   - name: Problems with the game itself
     url: https://theindiestone.com/forums/
     about: Knox Launcher is a fan-made tool. bugs in Project Zomboid go to The Indie Stone, not here.
+  - name: Security problem
+    url: https://github.com/Naftaliro/pz-server-manager/security/advisories/new
+    about: please report security problems privately here, not as a public issue.
