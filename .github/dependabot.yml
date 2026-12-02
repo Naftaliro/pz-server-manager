@@ -1,0 +1,25 @@
+# Security alerts open their own pull requests right away (repository settings).
+# Everything else comes as one grouped pull request a month per ecosystem, so updates
+# get tested together instead of one at a time.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Major versions need real testing (React 19, Tailwind 4, Electron majors...), done by hand
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
