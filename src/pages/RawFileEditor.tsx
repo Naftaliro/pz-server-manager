@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { ArrowLeft, Save, RefreshCw, FileText, AlertCircle, CheckCircle, FolderOpen, Info, Search, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
-import { getServerName } from '../lib/profile'
+import { getServerName, dataPath } from '../lib/profile'
+import { osPath } from '../lib/platform'
 import { useLeaveGuard } from '../lib/leaveGuard'
 import ConfirmDialog from '../components/ConfirmDialog'
 
@@ -40,11 +41,9 @@ export default function RawFileEditor() {
   useEffect(() => {
     if (!profile) return
     const serverName = getServerName(profile)
-    const base = profile.worldSavePath
-      ? profile.worldSavePath.replace(/\\$/, '')
-      : '%USERPROFILE%\\Zomboid'
-    setIniPath(`${base}\\Server\\${serverName}.ini`)
-    setSandboxPath(`${base}\\Server\\${serverName}_SandboxVars.lua`)
+    const base = dataPath(profile)
+    setIniPath(osPath(base, 'Server', `${serverName}.ini`))
+    setSandboxPath(osPath(base, 'Server', `${serverName}_SandboxVars.lua`))
   }, [profile])
 
   // Load file contents when tab changes or paths change

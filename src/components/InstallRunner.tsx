@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Download, RefreshCw, CheckCircle, AlertCircle, ChevronDown, ChevronRight, Loader } from 'lucide-react'
 import type { BuildVersion } from '../store/useAppStore'
 import { parseSteamProgress, gbDone } from '../lib/steamProgress'
+import CommandBox from './CommandBox'
+import { isLinux, osPath } from '../lib/platform'
 
 type Phase = 'idle' | 'steamcmd' | 'server' | 'done' | 'error'
 
@@ -19,6 +21,8 @@ export default function InstallRunner({ steamcmdDir, serverDir, buildVersion, mo
   const [phase, setPhase] = useState<Phase>('idle')
   const [logs, setLogs] = useState<string[]>([])
   const [error, setError] = useState('')
+  // something to run in a terminal first (Linux: SteamCMD's 32-bit libraries)
+  const [fixCommand, setFixCommand] = useState('')
   const [pct, setPct] = useState<number | null>(null)
   const [stage, setStage] = useState('')
   const [bytes, setBytes] = useState<{ done: number; total: number } | null>(null)
@@ -41,6 +45,7 @@ export default function InstallRunner({ steamcmdDir, serverDir, buildVersion, mo
   const run = async () => {
     setLogs([])
     setError('')
+    setFixCommand('')
     setPct(null)
     setStage('')
     setBytes(null)
@@ -48,8 +53,16 @@ export default function InstallRunner({ steamcmdDir, serverDir, buildVersion, mo
       setPhase('steamcmd')
       onLine('Getting SteamCMD (Valve\'s download tool)...')
       const dl = await window.electronAPI.steamcmd.download(steamcmdDir)
-      if (!dl.success) throw new Error(dl.message)
-      const exe = dl.path || `${steamcmdDir}\\steamcmd.exe`
+      if (!dl.success) {
+        if (dl.command) {
+          setError(dl.message)
+          setFixCommand(dl.command)
+          setPhase('error')
+          return
+        }
+        throw new Error(dl.message)
+      }
+      const exe = dl.path || osPath(steamcmdDir, isLinux() ? 'steamcmd.sh' : 'steamcmd.exe')
 
       setPhase('server')
       const fn = mode === 'install' ? window.electronAPI.steamcmd.installServer : window.electronAPI.steamcmd.updateServer
@@ -108,9 +121,10 @@ export default function InstallRunner({ steamcmdDir, serverDir, buildVersion, mo
         <div className="flex items-start gap-2 text-sm text-pz-red">
           <AlertCircle size={16} className="flex-shrink-0 mt-0.5" />
           {/* a full sentence is the app saying what to do (stop a server first...) or what went wrong, shown as it is */}
-          <span>{/[.!]$/.test(error) ? error : <>Something went wrong: {error}.</>}</span>
+          <span>{fixCommand || /[.!]$/.test(error) ? error : <>Something went wrong: {error}.</>}</span>
         </div>
       )}
+      {phase === 'error' && fixCommand && <CommandBox command={fixCommand} />}
 
       {logs.length > 0 && (
         <div>
