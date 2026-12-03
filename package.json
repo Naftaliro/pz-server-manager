@@ -3,10 +3,13 @@
   "version": "1.6.2",
   "description": "Knox Launcher: host Project Zomboid servers and join friends' servers with the same mods",
   "main": "dist-electron/main.js",
+  "desktopName": "knox-launcher.desktop",
+  "homepage": "https://github.com/Naftaliro/pz-server-manager",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build && electron-builder",
     "build:win": "tsc && vite build && electron-builder --win",
+    "build:linux": "tsc && vite build && electron-builder --linux",
     "preview": "vite preview",
     "test": "vitest run"
   },
@@ -61,6 +64,35 @@
       ],
       "icon": "build/icon.png",
       "signAndEditExecutable": true
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "executableName": "knox-launcher",
+      "syncDesktopName": true,
+      "category": "Game",
+      "synopsis": "Host Project Zomboid servers and join friends' servers with the same mods",
+      "maintainer": "Naftaliro <266143704+Naftaliro@users.noreply.github.com>",
+      "vendor": "Naftaliro"
+    },
+    "appImage": {
+      "artifactName": "Knox-Launcher-${version}-x86_64.AppImage"
+    },
+    "deb": {
+      "artifactName": "knox-launcher_${version}_amd64.deb"
     },
     "nsis": {
       "oneClick": true,

@@ -83,9 +83,45 @@ jobs:
             release/*.zip
           if-no-files-found: error
 
+  # Linux: an AppImage (any distro, updates itself) and a .deb. Built the same way on every
+  # push, never signed (Linux has no Authenticode), so it never gets any secrets. The release
+  # lists a SHA-256 for every file instead, see the release job
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Build AppImage and deb
+        run: npm run build:linux -- --publish never
+
+      - name: Checksums
+        run: |
+          cd release
+          sha256sum *.AppImage *.deb
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: knox-launcher-linux
+          path: |
+            release/*.AppImage
+            release/*.deb
+          if-no-files-found: error
+
+  # A Linux build that fails doesn't hold up the Windows release: it goes out without the
+  # Linux files then
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'
+    needs: [build, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,16 +131,38 @@ jobs:
           name: knox-launcher-windows
           path: dist
 
+      - if: needs.linux.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: knox-launcher-linux
+          path: dist
+
+      # One SHA-256 for every file, made in this run from the files it built. The Linux
+      # AppImage checks its updates against it, and anyone can check a download by hand
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          Knox Launcher is a Windows app for hosting Project Zomboid servers and joining friends' servers with the same mods. The [README](https://github.com/${{ github.repository }}#readme) covers everything it does.
+          Knox Launcher is an app for hosting Project Zomboid servers and joining friends' servers with the same mods. The [README](https://github.com/${{ github.repository }}#readme) covers everything it does.
 
-          Download `Knox-Launcher-Setup-*.exe` to install, or the `-win.zip` for the portable version.
+          Windows: download `Knox-Launcher-Setup-*.exe` to install, or the `-win.zip` for the portable version.
+          NOTES
+          if ls dist/*.AppImage > /dev/null 2>&1; then
+            cat >> notes.md <<'NOTES'
 
-          Built by GitHub Actions from this tag and signed with Microsoft Artifact Signing. See the [Code signing policy](https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md).
+          Linux: download `Knox-Launcher-*-x86_64.AppImage` (any distro, updates itself), or `knox-launcher_*_amd64.deb` for Debian, Ubuntu and Mint. The [README](https://github.com/${{ github.repository }}#linux) has the setup.
+          NOTES
+          fi
+          cat >> notes.md <<'NOTES'
+
+          Built by GitHub Actions from this tag. The Windows files are signed with Microsoft Artifact Signing, see the [Code signing policy](https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md). `SHA256SUMS.txt` lists the SHA-256 of every file, from the same run.
           NOTES
           gh release create "${{ github.ref_name }}" dist/* \
             --repo "${{ github.repository }}" \
