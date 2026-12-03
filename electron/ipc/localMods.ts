@@ -7,7 +7,7 @@ import { listDirs, parseModInfo, scanModFolders } from './modManager'
 import { installedBuild, knownInstalls, sameInstall } from './steamcmd'
 import { installDirProblem } from './allowedPaths'
 import { enabledIds } from '../../shared/modCore'
-import { sameFolder } from '../../shared/dataFolder'
+import { sameFolder } from './dataPaths'
 import type { ServerProfile } from './profileManager'
 
 // ---------------------------------------------------------------------------

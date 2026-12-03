@@ -136,21 +136,21 @@ describe.runIf(process.platform === 'win32')('updating a server install', () => 
 
 describe('installFailureMessage', () => {
   it('says plainly when Steam no longer has a branch', () => {
-    const m = installFailureMessage(8, ["ERROR! Failed to set beta 'qa-no-such-branch'"], 'C:\\PZServer')
+    const m = installFailureMessage(8, ["ERROR! Failed to set beta 'qa-no-such-branch'"], 'C:\\PZServer', 'windows')
     expect(m).toMatch(/doesn't offer the "qa-no-such-branch" version/)
     expect(m).not.toMatch(/exit code/)
   })
 
   it("doesn't blame the internet for SteamCMD restarting after its own update", () => {
-    const m = installFailureMessage(7, ['[----] Update complete, launching...'], 'C:\\PZServer')
+    const m = installFailureMessage(7, ['[----] Update complete, launching...'], 'C:\\PZServer', 'windows')
     expect(m).toMatch(/updating itself/)
     expect(m).not.toMatch(/internet/)
   })
   it('names a folder it may not write to', () => {
-    expect(installFailureMessage(8, ["ERROR! Failed to install app '380870' (Disk write failure)"], 'C:\\Program Files\\PZ')).toMatch(/wouldn't let SteamCMD write to C:\\Program Files\\PZ/)
+    expect(installFailureMessage(8, ["ERROR! Failed to install app '380870' (Disk write failure)"], 'C:\\Program Files\\PZ', 'windows')).toMatch(/wouldn't let SteamCMD write to C:\\Program Files\\PZ/)
   })
   it('says when it really is the connection', () => {
-    expect(installFailureMessage(5, ['Connecting anonymously to Steam Public...FAILED (No Connection)'], 'C:\\PZServer')).toMatch(/internet connection/)
+    expect(installFailureMessage(5, ['Connecting anonymously to Steam Public...FAILED (No Connection)'], 'C:\\PZServer', 'windows')).toMatch(/internet connection/)
   })
   it('runs SteamCMD again after a self-update or a cold app info cache, not after a real error', () => {
     expect(worthRetrying(7, [])).toBe(true)
@@ -159,37 +159,43 @@ describe('installFailureMessage', () => {
     expect(worthRetrying(0, [])).toBe(false)
   })
   it('passes on any other reason SteamCMD gives', () => {
-    expect(installFailureMessage(8, ["ERROR! Failed to install app '380870' (Missing configuration)"], 'C:\\PZServer')).toMatch(/Missing configuration/)
+    expect(installFailureMessage(8, ["ERROR! Failed to install app '380870' (Missing configuration)"], 'C:\\PZServer', 'windows')).toMatch(/Missing configuration/)
   })
 })
 
 // what a pasted WorkshopItems= line from someone else's .ini could carry (security review F1)
 const INJECTED = ['0', '1 & calc.exe', '2392709985" & whoami > %TEMP%\\x.txt & "', '3|powershell -c evil', '4\r\n+quit']
 
+// full paths the way the OS the tests run on writes them (the Linux build runs them too)
+const WIN = process.platform === 'win32'
+const SPACED = WIN ? 'C:\\Program Files (x86)\\PZ Server' : '/home/me/PZ Server'
+const PLAIN = WIN ? 'C:\\PZServer' : '/home/me/PZServer'
+const AMP = WIN ? 'D:\\Servers\\PZ & Friends' : '/srv/PZ & Friends'
+
 describe('SteamCMD command line', () => {
   it('puts every +command and its arguments in their own item, path with spaces as one', () => {
-    expect(installArgs('C:\\Program Files (x86)\\PZ Server', 'public')).toEqual([
-      '+force_install_dir', 'C:\\Program Files (x86)\\PZ Server',
+    expect(installArgs(SPACED, 'public')).toEqual([
+      '+force_install_dir', SPACED,
       '+login', 'anonymous',
       '+app_update', '380870', '-beta', 'public', 'validate',
       '+quit',
     ])
-    expect(installArgs('C:\\PZServer', 'legacy41')).toEqual([
-      '+force_install_dir', 'C:\\PZServer', '+login', 'anonymous', '+app_update', '380870', '-beta', 'legacy41', 'validate', '+quit',
+    expect(installArgs(PLAIN, 'legacy41')).toEqual([
+      '+force_install_dir', PLAIN, '+login', 'anonymous', '+app_update', '380870', '-beta', 'legacy41', 'validate', '+quit',
     ])
-    expect(installArgs('C:\\PZServer', '42.21')).toContain('42.21')
+    expect(installArgs(PLAIN, '42.21')).toContain('42.21')
   })
 
   // F-04: SteamCMD keeps the last branch when -beta is left out, so public has to be said out loud
   it('always names the branch, public included', () => {
-    expect(installArgs('C:\\PZServer')).toEqual(expect.arrayContaining(['-beta', 'public']))
+    expect(installArgs(PLAIN)).toEqual(expect.arrayContaining(['-beta', 'public']))
     expect(() => installArgs('C:\\PZServer', 'x +quit')).toThrow()
     expect(() => installArgs('C:\\PZServer', '-beta')).toThrow()
   })
 
   it('downloads each workshop item with its own +workshop_download_item', () => {
-    expect(workshopDownloadArgs('D:\\Servers\\PZ & Friends', ['2392709985', '2200148440'])).toEqual([
-      '+force_install_dir', 'D:\\Servers\\PZ & Friends',
+    expect(workshopDownloadArgs(AMP, ['2392709985', '2200148440'])).toEqual([
+      '+force_install_dir', AMP,
       '+login', 'anonymous',
       '+workshop_download_item', '108600', '2392709985',
       '+workshop_download_item', '108600', '2200148440',

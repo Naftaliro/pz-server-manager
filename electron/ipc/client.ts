@@ -10,6 +10,7 @@ import { scanModFolders, PZ_APP_ID } from './modManager'
 import { getProfile, getServerName, type ServerProfile } from './profileManager'
 import { resolveDataPath } from './serverManager'
 import { loadSettings, saveSettings } from './appSettings'
+import { platform, facts } from '../platform'
 import { enabledIds, orderModIds, orderedModMaps } from '../../shared/modCore'
 import { parseIni, parseSandbox, deepMerge, type SettingsTree } from '../../shared/gameConfig'
 import { steamImageUrl } from '../../shared/workshopItem'
@@ -23,16 +24,26 @@ import {
 // host's server pack, copy the host's fix mods in, and launch the game.
 // ---------------------------------------------------------------------------
 
-const GAME_EXE = 'ProjectZomboid64.exe'
+// ProjectZomboid64.exe on Windows; the Linux game, or the Windows one through Proton, on Linux
+const GAME_EXE = facts.gameMarkers[0]
+const isGameDir = (dir: string) => facts.gameMarkers.some(m => existsSync(join(dir, m)))
+
+// the game found last, for where its Zomboid folder is (see playerDataDir)
+let lastGame: { gameDir: string; library: string } | null = null
 
 // Where Project Zomboid (the game, not the server) is installed. The user's pick
 // wins, then Steam's own library list, which covers every drive Steam uses
 export async function findGame(): Promise<{ gameDir: string; library: string } | null> {
+  lastGame = await lookForGame()
+  return lastGame
+}
+
+async function lookForGame(): Promise<{ gameDir: string; library: string } | null> {
   const picked = loadSettings().gameDir
-  if (picked && existsSync(join(picked, GAME_EXE))) return { gameDir: picked, library: libraryOf(picked) }
+  if (picked && isGameDir(picked)) return { gameDir: picked, library: libraryOf(picked) }
   for (const lib of await steamLibraries()) {
     const dir = join(lib, 'steamapps', 'common', 'ProjectZomboid')
-    if (existsSync(join(dir, GAME_EXE))) return { gameDir: dir, library: lib }
+    if (isGameDir(dir)) return { gameDir: dir, library: lib }
   }
   return null
 }
@@ -45,23 +56,22 @@ function libraryOf(gameDir: string): string {
 // "Find it" button: Steam's list missed it (moved library, Steam not set up yet), so look
 // in the usual Steam folders on each drive. Only these folders, not a whole-disk search
 export function searchDrives(): string[] {
-  const spots = ['SteamLibrary', 'Steam', 'Program Files (x86)\\Steam', 'Program Files\\Steam', 'Games\\Steam', 'Games\\SteamLibrary', 'Games']
   const found: string[] = []
-  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
-    const root = `${letter}:\\`
-    if (!existsSync(root)) continue
-    for (const spot of spots) {
-      const dir = join(root, spot, 'steamapps', 'common', 'ProjectZomboid')
-      if (existsSync(join(dir, GAME_EXE)) && !found.includes(dir)) found.push(dir)
-    }
+  for (const spot of platform.steamLibrarySpots()) {
+    const dir = join(spot, 'steamapps', 'common', 'ProjectZomboid')
+    if (isGameDir(dir) && !found.includes(dir)) found.push(dir)
   }
   return found
 }
 
-// The player's Zomboid folder (saves, settings, local mods)
-function clientDataDir(): string {
-  return resolveDataPath(loadSettings().clientDataDir)
+// The player's Zomboid folder (saves, settings, local mods). The one picked in settings, or
+// where the game found last keeps it (Flatpak Steam and Proton have their own, see platform)
+export function playerDataDir(): string {
+  const picked = loadSettings().clientDataDir
+  if (picked) return resolveDataPath(picked)
+  return (lastGame && platform.gameDataFolder(lastGame.gameDir, lastGame.library)) || resolveDataPath()
 }
+const clientDataDir = playerDataDir
 
 function workshopDir(library: string): string {
   return join(library, 'steamapps', 'workshop', 'content', PZ_APP_ID)
@@ -321,8 +331,8 @@ export function setupClientHandlers(mainWindow: BrowserWindow | null) {
 
   // the player picked the game folder themselves (or a "Find it" result)
   ipcMain.handle('client:useGameDir', wrap((dir: string) => {
-    const gameDir = existsSync(join(dir, GAME_EXE)) ? dir : join(dir, 'steamapps', 'common', 'ProjectZomboid')
-    if (!existsSync(join(gameDir, GAME_EXE))) throw new Error(`Project Zomboid isn't in that folder (looked for ${GAME_EXE}).`)
+    const gameDir = isGameDir(dir) ? dir : join(dir, 'steamapps', 'common', 'ProjectZomboid')
+    if (!isGameDir(gameDir)) throw new Error(`Project Zomboid isn't in that folder (looked for ${GAME_EXE}).`)
     saveSettings({ gameDir })
     return { gameDir }
   }))

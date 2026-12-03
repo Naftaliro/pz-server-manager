@@ -6,12 +6,14 @@ import { getProfile, listProfiles, patchProfile, getServerName } from './profile
 import { folderSize } from './folderSize'
 import { copyBackupsFolder, backupsCopyProblem } from './backupStore'
 import { whileBusy, oneAtATime } from './busy'
-import { expandDataPath, ownDataFolder, sameFolder, sharingWith, serverFiles } from '../../shared/dataFolder'
+import { expandDataPath, ownDataFolder, sameFolder, sharingWith, serverFiles, backupsFolder } from './dataPaths'
+
+export { sameFolder, sharingWith }
 
 // Each server's data folder (see shared/dataFolder.ts for why new servers get their own)
 
 export function resolveDataPath(worldSavePath?: string): string {
-  return expandDataPath(worldSavePath, process.env)
+  return expandDataPath(worldSavePath)
 }
 
 // Is this server's folder the one other servers in the app use too?
@@ -23,7 +25,7 @@ export function dataFolderInfo(profileId: string) {
     // made by the game on the first start
     exists: existsSync(resolveDataPath(profile.worldSavePath)),
     shared: sameFolder(resolveDataPath(profile.worldSavePath), resolveDataPath()),
-    sharedWith: sharingWith(profile, listProfiles(), process.env).map(p => p.name),
+    sharedWith: sharingWith(profile, listProfiles()).map(p => p.name),
   }
 }
 
@@ -47,7 +49,7 @@ export async function useOwnDataFolder(profileId: string, isRunning: (id: string
   }
 
   const items = serverFiles(serverName).filter(rel => existsSync(join(from, rel)))
-  const backups = `pzm-backups\\${serverName}`
+  const backups = backupsFolder(serverName)
   try {
     for (const rel of items) {
       await mkdir(dirname(join(to, rel)), { recursive: true })

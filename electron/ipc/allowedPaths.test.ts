@@ -62,15 +62,15 @@ describe.runIf(process.platform === 'win32')('allowed files and folders', () => 
 
 describe('path helpers', () => {
   it('expands %VARS% and refuses what is not a plain local path', () => {
-    expect(localPath('%USERPROFILE%\\Zomboid', { USERPROFILE: 'C:\\Users\\Me' })).toBe('C:\\Users\\Me\\Zomboid')
-    expect(localPath('%NOPE%\\x', {})).toBeNull()
-    expect(localPath('C:/Users/Me/../Me/Zomboid/')).toBe('C:\\Users\\Me\\Zomboid')
+    expect(localPath('%USERPROFILE%\\Zomboid', { USERPROFILE: 'C:\\Users\\Me' }, 'windows')).toBe('C:\\Users\\Me\\Zomboid')
+    expect(localPath('%NOPE%\\x', {}, 'windows')).toBeNull()
+    expect(localPath('C:/Users/Me/../Me/Zomboid/', process.env, 'windows')).toBe('C:\\Users\\Me\\Zomboid')
   })
 
   it('inside means inside, not a folder with a longer name', () => {
-    expect(isInside('C:\\Zomboid\\Server\\a.ini', 'C:\\Zomboid')).toBe(true)
-    expect(isInside('C:\\Zomboid', 'C:\\Zomboid\\')).toBe(true)
-    expect(isInside('C:\\Zomboid2\\a.ini', 'C:\\Zomboid')).toBe(false)
+    expect(isInside('C:\\Zomboid\\Server\\a.ini', 'C:\\Zomboid', 'windows')).toBe(true)
+    expect(isInside('C:\\Zomboid', 'C:\\Zomboid\\', 'windows')).toBe(true)
+    expect(isInside('C:\\Zomboid2\\a.ini', 'C:\\Zomboid', 'windows')).toBe(false)
   })
 
   it('server names are folder-safe', () => {
@@ -83,7 +83,7 @@ describe('folders the game server can be installed into', () => {
   const env = { SystemRoot: 'C:\\WINDOWS', APPDATA: 'C:\\Users\\Me\\AppData\\Roaming', ProgramData: 'C:\\ProgramData', USERPROFILE: 'C:\\Users\\Me' }
   it('takes normal folders, Steam libraries too', () => {
     for (const ok of ['C:\\PZServer', 'D:\\Games\\PZ Server', 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Project Zomboid Dedicated Server', 'C:\\Users\\Me\\PZ']) {
-      expect(installDirProblem(ok, env)).toBeNull()
+      expect(installDirProblem(ok, env, 'windows')).toBeNull()
     }
   })
   it('turns down network paths, whole drives, Windows and the Startup folders', () => {
@@ -92,12 +92,55 @@ describe('folders the game server can be installed into', () => {
       'C:\\Users\\Me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup',
       'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp\\pz',
       'C:\\Users\\Me', 'relative\\dir', 'C:\\PZ\\a.txt:stream', '', 5,
-    ]) expect(installDirProblem(bad, env)).not.toBeNull()
+    ]) expect(installDirProblem(bad, env, 'windows')).not.toBeNull()
   })
   it('remembers folders picked in the folder dialog, and what is inside them', () => {
-    expect(insidePickedFolder('E:\\Picked\\PZ')).toBe(false)
-    rememberPickedFolder('E:\\Picked')
-    expect(insidePickedFolder('e:\\picked\\PZ')).toBe(true)
-    expect(insidePickedFolder('E:\\Pickedx')).toBe(false)
+    expect(insidePickedFolder('E:\\Picked\\PZ', 'windows')).toBe(false)
+    rememberPickedFolder('E:\\Picked', 'windows')
+    expect(insidePickedFolder('e:\\picked\\PZ', 'windows')).toBe(true)
+    expect(insidePickedFolder('E:\\Pickedx', 'windows')).toBe(false)
+  })
+})
+
+describe('on Linux', () => {
+  const env = { HOME: '/home/me' }
+  it('takes absolute paths, ~ and %HOME%, nothing relative', () => {
+    expect(localPath('~/Zomboid', env, 'linux')).toBe('/home/me/Zomboid')
+    expect(localPath('%HOME%/Zomboid/', env, 'linux')).toBe('/home/me/Zomboid')
+    expect(localPath('/home/me/../me/Zomboid', env, 'linux')).toBe('/home/me/Zomboid')
+    expect(localPath('Zomboid', env, 'linux')).toBeNull()
+    expect(localPath('~other/x', env, 'linux')).toBeNull()
+    expect(localPath('/a\0b', env, 'linux')).toBeNull()
+    expect(localPath('C:\\PZServer', env, 'linux')).toBeNull()
+  })
+
+  it('cares about case', () => {
+    expect(isInside('/home/me/Zomboid/Server/a.ini', '/home/me/Zomboid', 'linux')).toBe(true)
+    expect(isInside('/home/me/zomboid/Server/a.ini', '/home/me/Zomboid', 'linux')).toBe(false)
+    expect(isInside('/home/me/Zomboid2/a.ini', '/home/me/Zomboid', 'linux')).toBe(false)
+  })
+
+  it('takes normal folders, Steam libraries and drives for the game server', () => {
+    for (const ok of [
+      '~/PZServer', '/home/me/Games/PZ Server', '/srv/pz', '/opt/pzserver',
+      '/home/me/.local/share/Steam/steamapps/common/Project Zomboid Dedicated Server',
+      '/mnt/games/SteamLibrary/steamapps/common/Project Zomboid Dedicated Server',
+      '/run/media/deck/sdcard/pz', '/media/me/disk',
+    ]) expect(installDirProblem(ok, env, 'linux')).toBeNull()
+  })
+
+  it('turns down the system folders, the home folder itself, autostart and the app menu', () => {
+    for (const bad of [
+      '/', '/usr/local/pz', '/etc/pz', '/bin', '/run/user/1000/pz', '/proc/1', '/mnt', '/media', '/home',
+      '/home/me', '~', '/home/me/.config/autostart', '/home/me/.config/systemd/user',
+      '/home/me/.local/share/applications/pz', 'relative/dir', '', 5,
+    ]) expect(installDirProblem(bad, env, 'linux')).not.toBeNull()
+    expect(installDirProblem('/home/me/cfg/autostart', { ...env, XDG_CONFIG_HOME: '/home/me/cfg' }, 'linux')).not.toBeNull()
+  })
+
+  it('remembers picked folders by their exact case', () => {
+    rememberPickedFolder('/home/me/Picked', 'linux')
+    expect(insidePickedFolder('/home/me/Picked/PZ', 'linux')).toBe(true)
+    expect(insidePickedFolder('/home/me/picked/PZ', 'linux')).toBe(false)
   })
 })

@@ -1,8 +1,9 @@
 // Starting with Windows, and a second launch of the app while it's already open.
 // No Electron in here, so the tests can check it.
 
-import { win32 } from 'path'
+import { win32, posix } from 'path'
 import { APP_EXE_NAMES } from './winScripts'
+import type { HostOS } from '../../shared/platform'
 
 // what Windows passes when it starts the app at login
 export const STARTUP_ARG = '--started-with-windows'
@@ -70,8 +71,16 @@ export function runKeyPlan(values: RunValue[], exe: string, exists: (p: string) 
 }
 
 // Run from inside a zip in Explorer (it unpacks to a temp folder) or some other temp folder:
-// next login that folder is gone. Turned down with this message instead of registering it
-export function startupProblem(exe: string, tempDirs: string[]): string | null {
+// next login that folder is gone. Turned down with this message instead of registering it.
+// Linux: an AppImage in /tmp (a browser's download folder can be one)
+export function startupProblem(exe: string, tempDirs: string[], os: HostOS = 'windows'): string | null {
+  if (os === 'linux') {
+    const under = (dir: string) => { const d = posix.resolve(dir); return exe === d || exe.startsWith(`${d.replace(/\/+$/, '')}/`) }
+    if (tempDirs.some(under)) {
+      return "Knox Launcher is running from a temporary folder, so it can't start from there when you log in. Move it into a folder of its own (like ~/Applications), start it from there, then turn this on."
+    }
+    return null
+  }
   if (tempDirs.some(d => inside(exe, d))) {
     return "Knox Launcher is running from a temporary folder (Windows does that when you open it straight from the zip), so it can't start from there with Windows. Unzip it into a folder of its own, start it from there, then turn this on."
   }

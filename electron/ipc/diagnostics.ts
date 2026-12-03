@@ -9,10 +9,13 @@ import { getPlayitState } from './playit'
 import { firewallRuleExists } from './network'
 import { lastDiscordError } from './discord'
 import { logSummary } from './serverLog'
+import { IS_WINDOWS, platform } from '../platform'
+import { readFileSync } from 'fs'
+import { parseOsRelease } from '../../shared/platform'
 
 // "Copy diagnostics": one paste-able report so a friend saying "it doesn't work"
 // turns into something fixable. Gets pasted into public GitHub issues, so
-// passwords, public IPs, Steam IDs and the Windows username are scrubbed.
+// passwords, public IPs, Steam IDs and the user's name are scrubbed.
 
 const appErrors: Array<{ at: number; where: string; message: string }> = []
 
@@ -65,6 +68,11 @@ function summarizeLog(path: string): string {
   return logSummary(buf.toString('utf-8').split(/\r?\n/)).join('\n')
 }
 
+// "Ubuntu 24.04.1 LTS", from /etc/os-release
+function linuxName(): string {
+  try { return parseOsRelease(readFileSync('/etc/os-release', 'utf-8')).name || 'unknown' } catch { return 'unknown' }
+}
+
 const time = (at: number) => new Date(at).toISOString().replace('T', ' ').slice(0, 19)
 
 export async function buildDiagnostics(): Promise<string> {
@@ -77,7 +85,7 @@ export async function buildDiagnostics(): Promise<string> {
   section('App')
   lines.push(
     `version: ${app.getVersion()} (electron ${process.versions.electron})`,
-    `windows: ${os.release()} ${os.arch()}`,
+    IS_WINDOWS ? `windows: ${os.release()} ${os.arch()}` : `linux: ${linuxName()} (kernel ${os.release()}) ${os.arch()}${process.env.APPIMAGE ? ', AppImage' : ''}`,
     `memory: ${Math.round(os.totalmem() / 1024 ** 3)} GB total, ${Math.round(os.freemem() / 1024 ** 3)} GB free`,
     `cpu: ${os.cpus()[0]?.model || 'unknown'} x${os.cpus().length}`,
     `server install: ${settings.serverInstallPath} (${settings.steamManaged ? 'steam library' : 'steamcmd'}, ${settings.buildVersion}, build ${installedBuild(settings.serverInstallPath).buildId || '?'} on branch ${installedBuild(settings.serverInstallPath).branch})`,
@@ -86,9 +94,18 @@ export async function buildDiagnostics(): Promise<string> {
     `setup done: ${settings.setupComplete}, advanced mode: ${settings.advancedMode}`,
   )
 
+  if (!IS_WINDOWS) {
+    const missing = await platform.steamCmdMissing().catch(() => null)
+    lines.push(`steamcmd libraries: ${missing ? 'missing' : 'ok'}`)
+  }
+
   section('Network')
-  const firewall = await firewallRuleExists().catch(() => null)
-  lines.push(`firewall rule: ${firewall === null ? 'could not check' : firewall ? 'yes' : 'no'}`)
+  if (IS_WINDOWS) {
+    const firewall = await firewallRuleExists().catch(() => null)
+    lines.push(`firewall rule: ${firewall === null ? 'could not check' : firewall ? 'yes' : 'no'}`)
+  } else {
+    lines.push('firewall rule: not used on linux')
+  }
   try {
     const playit = await getPlayitState()
     lines.push(`playit: ${playit.phase}, ${playit.tunnels.length} tunnel(s)${playit.error ? `, error: ${playit.error}` : ''}`)
