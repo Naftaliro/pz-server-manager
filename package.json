@@ -92,6 +92,7 @@
       "artifactName": "Knox-Launcher-${version}-x86_64.AppImage"
     },
     "deb": {
+      "packageName": "knox-launcher",
       "artifactName": "knox-launcher_${version}_amd64.deb"
     },
     "nsis": {
