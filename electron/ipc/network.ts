@@ -8,6 +8,7 @@ import { existsSync, writeFileSync, mkdtempSync, rmSync } from 'fs'
 import { listProfiles } from './profileManager'
 import { loadSettings } from './appSettings'
 import { firewallScript, firewallRemoveScript, firewallQueryScript, firewallState, psJson, type FirewallEntry, type FirewallRuleInfo } from './winScripts'
+import { facts } from '../platform'
 
 // ── UPnP check ──────────────────────────────────────────────────────────────
 // PZ asks the router to open its ports over UPnP. This asks the router whether that
@@ -176,13 +177,24 @@ function cachedFirewallRules(): Promise<FirewallRuleInfo[] | null> {
   return rulesCache.rules
 }
 
+// The game ports of every server (UDP), or the default ones before there's a server
+function gamePorts(): number[] {
+  const ports = listProfiles().flatMap(p => [p.port, p.udpPort || p.port + 1])
+  return [...new Set(ports.length ? ports : [16261, 16262])].sort((a, b) => a - b)
+}
+
 export async function firewallStatus(serverInstallPath?: string) {
+  // Linux: no rule of the app's own (that takes root). Desktop Linux usually lets the server
+  // through anyway, and App settings shows the command for ufw and firewalld. Never nags
+  if (!facts.firewallHelper) {
+    return { exists: true, upToDate: true, oldRule: false, anyRule: false, ports: gamePorts(), unknown: true, unsupported: true }
+  }
   const needed = neededFirewall(serverInstallPath)
   const rules = await cachedFirewallRules()
   // couldn't ask Windows: don't nag about the firewall over that
-  if (!rules) return { exists: true, upToDate: true, oldRule: false, anyRule: false, ports: [] as number[], unknown: true }
+  if (!rules) return { exists: true, upToDate: true, oldRule: false, anyRule: false, ports: [] as number[], unknown: true, unsupported: false }
   const state = firewallState(needed, rules)
-  return { exists: state.upToDate, ...state, ports: [...new Set(needed.flatMap(e => e.ports))].sort((a, b) => a - b), unknown: false }
+  return { exists: state.upToDate, ...state, ports: [...new Set(needed.flatMap(e => e.ports))].sort((a, b) => a - b), unknown: false, unsupported: false }
 }
 
 // true when every server's game ports are allowed through (the pre-start check and diagnostics)
@@ -209,7 +221,10 @@ function runElevated(script: string): Promise<Error | null> {
 
 // Allows the server's game ports (UDP only) for every server install, replacing the
 // older rule that opened every port including RCON. One admin prompt.
+const NO_FIREWALL_HELPER = "The app can't change the firewall here. If you use one, App settings shows the command that opens the server's ports."
+
 export async function addFirewallRule(serverInstallPath: string): Promise<{ success: boolean; message?: string }> {
+  if (!facts.firewallHelper) return { success: false, message: NO_FIREWALL_HELPER }
   if (!existsSync(javaPath(serverInstallPath))) return { success: false, message: "The server isn't installed yet." }
   const err = await runElevated(firewallScript(neededFirewall(serverInstallPath)))
   rulesCache = null
@@ -219,6 +234,7 @@ export async function addFirewallRule(serverInstallPath: string): Promise<{ succ
 
 // Takes our rules back out (the old one too). One admin prompt.
 export async function removeFirewallRule(): Promise<{ success: boolean; message?: string }> {
+  if (!facts.firewallHelper) return { success: false, message: NO_FIREWALL_HELPER }
   const err = await runElevated(firewallRemoveScript())
   rulesCache = null
   if (!(await firewallStatus()).anyRule) return { success: true }

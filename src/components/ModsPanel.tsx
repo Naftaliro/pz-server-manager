@@ -16,6 +16,7 @@ import {
 import { patchProfile, formatBytes, formatModIds } from '../lib/profile'
 import { sortModList, orderModIds, orderedModMaps, diffSnapshot, parseModLines } from '../../shared/modCore'
 import { steamImageUrl } from '../../shared/workshopItem'
+import { osPath } from '../lib/platform'
 
 type SubTab = 'list' | 'browse' | 'pack' | 'import'
 
@@ -373,7 +374,7 @@ function ModRow({ profileId, mod, index, total, advanced, wrongBuild, download, 
         <button onClick={onRetry} className="underline ml-1">retry</button>
       </Chip>
     )
-    if (isLocalMod(mod)) return <Chip tone="blue">Local mod (Zomboid\mods)</Chip>
+    if (isLocalMod(mod)) return <Chip tone="blue">Local mod ({osPath('Zomboid', 'mods')})</Chip>
     if (needsChoice(mod)) return <Chip tone="yellow"><AlertTriangle size={11} /> Pick which mods to turn on</Chip>
     if (wrongBuild) return <Chip tone="yellow"><AlertTriangle size={11} /> Wrong game version</Chip>
     if (!mod.infos) {

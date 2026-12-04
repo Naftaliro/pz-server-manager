@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useAppStore } from '../store/useAppStore'
+import { samePathShown } from './platform'
 
 // While a page has unsaved changes, the mouse back/forward buttons (and alt+left/right) ask
 // first instead of throwing the changes away. ask() opens the page's own "leave without
@@ -44,7 +45,7 @@ export function useNavHold(held: boolean) {
 // What's busy for one server: a job on its own world, and one on its game server install
 export function useBusyFor(profile: { id: string; serverInstallPath: string }) {
   const busy = useAppStore(s => s.busy)
-  const same = (a?: string) => !!a && a.replace(/[\\/]+$/, '').toLowerCase() === profile.serverInstallPath.replace(/[\\/]+$/, '').toLowerCase()
+  const same = (a?: string) => samePathShown(a, profile.serverInstallPath)
   const running = busy.jobs.filter(j => !j.done)
   return {
     // why it can't start now, if it can't

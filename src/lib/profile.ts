@@ -1,5 +1,6 @@
 import { useAppStore } from '../store/useAppStore'
 import type { ServerProfile } from '../store/useAppStore'
+import { osFacts } from './platform'
 
 export function sanitizeServerName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -11,7 +12,7 @@ export function getServerName(profile: Pick<ServerProfile, 'name' | 'serverName'
 }
 
 export function dataPath(profile: Pick<ServerProfile, 'worldSavePath'>): string {
-  return profile.worldSavePath?.replace(/\\$/, '') || '%USERPROFILE%\\Zomboid'
+  return profile.worldSavePath?.replace(/[\\/]$/, '') || osFacts().dataFolder
 }
 
 export function formatBytes(bytes?: number): string {

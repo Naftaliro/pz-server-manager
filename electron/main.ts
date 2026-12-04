@@ -19,12 +19,12 @@ import { setupPlayitHandlers } from './ipc/playit'
 import { setupNetworkHandlers, firewallStatus } from './ipc/network'
 import { setupDiagnosticsHandlers } from './ipc/diagnostics'
 import { setupDiscordHandlers } from './ipc/discord'
-import { allowedFile, allowedFolder, localPath, rememberPickedFolder } from './ipc/allowedPaths'
+import { allowedFile, allowedFolder, localPath, rememberPickedFolder, pickedKey } from './ipc/allowedPaths'
 import { configFolders, appFolders } from './ipc/appFolders'
 import { lockDownSession } from './ipc/workshopSession'
-import { STARTUP_ARG, secondLaunch, RUN_KEY, RUN_VALUE, parseRunKey, runKeyPlan, startupProblem, type RunValue } from './ipc/startup'
-import { execFile } from 'child_process'
-import os from 'os'
+import { STARTUP_ARG, secondLaunch } from './ipc/startup'
+import { startAtLogin, loginStartProblem, migrateLoginStart } from './platform/startup'
+import { facts, IS_WINDOWS } from './platform'
 
 // vite-plugin-electron passes the dev server address when running `npm run dev`
 const devServerUrl = process.env.VITE_DEV_SERVER_URL
@@ -48,10 +48,10 @@ app.on('second-instance', (_event, argv) => {
 // the packaged app's one page, the only thing its window may load
 const appPage = pathToFileURL(join(__dirname, '../dist/index.html')).href
 
-// same file, ignoring #hash and ?query (Windows paths aren't case sensitive)
+// same file, ignoring #hash and ?query (Windows paths aren't case sensitive, Linux ones are)
 function samePage(a: string, b: string): boolean {
   try {
-    const strip = (u: string) => { const x = new URL(u); return `${x.protocol}//${x.host}${decodeURIComponent(x.pathname)}`.toLowerCase() }
+    const strip = (u: string) => { const x = new URL(u); const s = `${x.protocol}//${x.host}${decodeURIComponent(x.pathname)}`; return IS_WINDOWS ? s.toLowerCase() : s }
     return strip(a) === strip(b)
   } catch {
     return false
@@ -85,7 +85,7 @@ function createWindow() {
     mainWindow.loadFile(join(__dirname, '../dist/index.html'))
   }
 
-  // started by Windows at login ("Start with Windows"): stay out of the way on the taskbar
+  // started at login ("Start with Windows"): stay out of the way on the taskbar
   if (process.argv.includes(STARTUP_ARG)) mainWindow.minimize()
 
   // The window only ever shows the app. A file dropped on it or a stray link would
@@ -107,38 +107,13 @@ function createWindow() {
   })
 }
 
-// ── Start with Windows (see ipc/startup.ts) ──
-function readRunKey(): Promise<RunValue[]> {
-  return new Promise((resolve) => {
-    execFile('reg.exe', ['query', RUN_KEY], { windowsHide: true, timeout: 10000 }, (err, stdout) => resolve(err ? [] : parseRunKey(String(stdout))))
-  })
-}
-
-async function runKeyNow() {
-  return runKeyPlan(await readRunKey(), app.getPath('exe'), existsSync)
-}
-
-function tempFolders(): string[] {
-  return [os.tmpdir(), app.getPath('temp'), process.env.TEMP, process.env.TMP].filter((d): d is string => !!d)
-}
-
-async function setStartWithWindows(on: boolean): Promise<boolean> {
-  const exe = app.getPath('exe')
-  const plan = await runKeyNow()
-  for (const name of plan.remove) app.setLoginItemSettings({ openAtLogin: false, name, path: exe, args: [STARTUP_ARG] })
-  // the folder won't be there next login, the Startup card says why
-  if (on && startupProblem(exe, tempFolders())) return false
-  app.setLoginItemSettings({ openAtLogin: on, name: RUN_VALUE, path: exe, args: [STARTUP_ARG] })
-  return (await runKeyNow()).on
-}
-
 // Files the user picked in an Open or Save dialog this session, which the window may then
 // read or write wherever they are
 const pickedFiles = new Set<string>()
 function pick(p: string | undefined): string | null {
   if (!p) return null
   const full = localPath(p)
-  if (full) pickedFiles.add(full.toLowerCase())
+  if (full) pickedFiles.add(pickedKey(full))
   return p
 }
 
@@ -230,17 +205,12 @@ app.whenReady().then(() => {
   })
   ipcMain.on('window:close', () => mainWindow?.close())
 
-  // "Start with Windows". No argument: just read it
-  ipcMain.handle('app:startWithWindows', async (_event, on?: boolean) => {
-    if (typeof on === 'boolean') return setStartWithWindows(on)
-    return (await runKeyNow()).on
-  })
-  // why this copy can't start with Windows (it runs from a temp folder), null when it can
-  ipcMain.handle('app:startupProblem', () => startupProblem(app.getPath('exe'), tempFolders()))
+  // "Start with Windows" (on Linux: when you log in, see platform/startup.ts). No argument: just read it
+  ipcMain.handle('app:startWithWindows', async (_event, on?: boolean) => startAtLogin(typeof on === 'boolean' ? on : undefined))
+  // why this copy can't start at login (it runs from a temp folder), null when it can
+  ipcMain.handle('app:startupProblem', () => loginStartProblem())
   // a value an older version wrote gets the new name (and this exe, after the rename)
-  if (app.isPackaged) {
-    void runKeyNow().then(plan => { if (plan.migrate) return setStartWithWindows(true) }).catch(() => undefined)
-  }
+  void migrateLoginStart().catch(() => undefined)
 
   // Open external links in browser
   ipcMain.on('shell:openExternal', (_event, url: string) => {
@@ -259,6 +229,10 @@ app.whenReady().then(() => {
     if (!folder) return "That isn't one of the app's folders."
     return shell.openPath(folder)
   })
+
+  // The app's own data folder (settings, servers, logs): %APPDATA%\pz-server-manager on Windows,
+  // ~/.config/pz-server-manager on Linux
+  ipcMain.handle('shell:openAppData', async () => shell.openPath(app.getPath('userData')))
 
   // Open folder dialog
   ipcMain.handle('dialog:openFolder', async () => {
@@ -310,13 +284,13 @@ app.whenReady().then(() => {
     }
   })
 
-  // Search a directory (and one level of subdirectories) for StartServer64.bat
-  // This helps users who point at a Steam library folder instead of the server root
+  // Search a directory (and one level of subdirectories) for StartServer64.bat (start-server.sh
+  // on Linux). This helps users who point at a Steam library folder instead of the server root
   ipcMain.handle('fs:findServerBat', async (_event, dir: string) => {
     try {
       const { readdirSync, existsSync, statSync } = await import('fs')
       const { join } = await import('path')
-      const targets = ['StartServer64.bat', 'ProjectZomboidServer.bat', 'start-server.sh']
+      const targets = [...facts.serverMarkers, ...(IS_WINDOWS ? ['start-server.sh'] : [])]
 
       // Check the dir itself first
       for (const t of targets) {
@@ -338,7 +312,7 @@ app.whenReady().then(() => {
         }
       } catch { /* skip */ }
 
-      return { success: false, message: 'StartServer64.bat not found in selected directory or immediate subdirectories.' }
+      return { success: false, message: `${facts.serverLauncher} not found in selected directory or immediate subdirectories.` }
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error)
       return { success: false, message: msg }

@@ -1,6 +1,8 @@
 import { ipcMain, app } from 'electron'
 import { join } from 'path'
+import os from 'os'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { platform, IS_WINDOWS } from '../platform'
 
 // App-wide settings (one server install shared by every profile)
 export interface AppSettings {
@@ -34,10 +36,15 @@ export interface AppSettings {
   hidePublicIp?: boolean
 }
 
+// Linux: the server in ~/PZServer where people can find it, SteamCMD (a tool nobody needs to
+// look at) with the app's other data in ~/.local/share
+const home = () => process.env.HOME || os.homedir()
+const dataHome = () => process.env.XDG_DATA_HOME || join(home(), '.local', 'share')
+
 const DEFAULTS: AppSettings = {
   setupComplete: false,
-  steamcmdDir: 'C:\\PZServerManager\\steamcmd',
-  serverInstallPath: 'C:\\PZServer',
+  steamcmdDir: IS_WINDOWS ? 'C:\\PZServerManager\\steamcmd' : join(dataHome(), 'knox-launcher', 'steamcmd'),
+  serverInstallPath: IS_WINDOWS ? 'C:\\PZServer' : join(home(), 'PZServer'),
   buildVersion: 'b42',
   advancedMode: false,
   steamManaged: false,
@@ -66,7 +73,7 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
 }
 
 export function steamcmdExe(settings = loadSettings()): string {
-  return join(settings.steamcmdDir, 'steamcmd.exe')
+  return join(settings.steamcmdDir, platform.steamcmd.exeName)
 }
 
 export function setupAppSettingsHandlers() {

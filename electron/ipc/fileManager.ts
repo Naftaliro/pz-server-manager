@@ -5,19 +5,12 @@ import { mergeIni, mergeSandbox, isGameWritten, type SettingsTree } from '../../
 import { getProfile, listProfiles, getServerName, type ServerProfile } from './profileManager'
 import { loadSettings } from './appSettings'
 import { knownDataFolder } from './appFolders'
-import { isServerName } from './allowedPaths'
+import { isServerName, expandEnvVars } from './allowedPaths'
+import { expandDataPath } from './dataPaths'
 
-function getServerDataPath(dataPath: string): string {
-  // Expand %USERPROFILE% and other env vars on Windows
-  return dataPath.replace(/%([^%]+)%/g, (_, name) => process.env[name] || `%${name}%`)
-}
-
-function getServerDir(dataPath: string): string {
-  return join(getServerDataPath(dataPath), 'Server')
-}
-
+// %USERPROFILE%\Zomboid or ~/Zomboid when it's empty, and other %VARS% expanded too
 function profileServerDir(p: Pick<ServerProfile, 'worldSavePath'>): string {
-  return getServerDir(p.worldSavePath?.replace(/\\$/, '') || '%USERPROFILE%\\Zomboid')
+  return join(expandEnvVars(expandDataPath(p.worldSavePath)), 'Server')
 }
 
 // The window names the server and its data folder: only one of the servers' own folders, and

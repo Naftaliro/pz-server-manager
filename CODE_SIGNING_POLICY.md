@@ -1,10 +1,16 @@
 # Code signing policy
 
-Releases are signed with [Microsoft Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview). The certificate is issued to Mitchell Berg ([Naftaliro](https://github.com/Naftaliro)) after Microsoft checked the developer's ID, and Windows shows that name as the publisher. The certificate's private key never leaves Microsoft's service: the build can only ask it to sign.
+Windows releases are signed with [Microsoft Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview). The certificate is issued to Mitchell Berg ([Naftaliro](https://github.com/Naftaliro)) after Microsoft checked the developer's ID, and Windows shows that name as the publisher. The certificate's private key never leaves Microsoft's service: the build can only ask it to sign.
 
 ## What gets signed
 
 Only Knox Launcher's own Windows files are signed: the installer (`Knox-Launcher-Setup-x.x.x.exe`), the app executable (including the copy inside the portable zip), the uninstaller, and the small elevation helper the installer includes. They are built and signed by [GitHub Actions](.github/workflows/build.yml) from the source code in this repository, only when an approver pushes a release tag or starts a build by hand. Pull requests and other builds are never signed. The build checks that the installer and the app are signed and timestamped before anything is uploaded, and the installed app checks an update's signature before it runs the installer.
+
+## Linux builds
+
+The Linux files (`Knox-Launcher-x.x.x-x86_64.AppImage` and `knox-launcher_x.x.x_amd64.deb`) are built by the same [GitHub Actions](.github/workflows/build.yml) run from the same source, on Ubuntu. They are not signed: Linux has no code signing like Authenticode, and the Azure signing secrets are never given to the Linux build. Instead, every release has a `SHA256SUMS.txt` with the SHA-256 of every file in it, written by that same run from the files it built. You can check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing`. The AppImage checks an update against that file (and that it really is an AppImage) before it replaces itself. The .deb doesn't update itself.
+
+## Other programs
 
 Programs the app downloads for you are not part of the release and are not signed by this project: SteamCMD and the Project Zomboid dedicated server (from Valve) and Steam Workshop mods. playit.gg is optional, and you install it yourself from playit.gg if you want to use it.
 
@@ -31,4 +37,4 @@ The app only talks to these services, for the features that need them:
 | Discord | Only if you add a webhook URL in a server's settings | The server notifications you turned on, sent to your own webhook |
 | playit.gg | Only if you set up playit.gg | Handled by the playit.gg program, under [its own terms](https://playit.gg/terms) |
 
-Each of these services has its own privacy policy. Everything else the app keeps (server profiles and settings) stays on your PC in `%APPDATA%\pz-server-manager\`.
+Each of these services has its own privacy policy. Everything else the app keeps (server profiles and settings) stays on your computer, in `%APPDATA%\pz-server-manager\` on Windows and `~/.config/pz-server-manager/` on Linux.

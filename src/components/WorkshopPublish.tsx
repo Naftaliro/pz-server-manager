@@ -3,6 +3,7 @@ import { CheckCircle, Loader, FolderOpen, Gamepad2, Upload, AlertTriangle, Info 
 import { useAppStore } from '../store/useAppStore'
 import { downloadAndScan } from '../lib/mods'
 import { cantUploadReason } from '../../shared/workshopItem'
+import { osPath } from '../lib/platform'
 
 // Walks the host through putting a local fix mod on the Workshop (unlisted), so
 // players' games download it by themselves instead of needing a server pack for it
@@ -96,7 +97,7 @@ export default function WorkshopPublish({ profileId, modId, onDone }: { profileI
       <Step n={1} done={!!status?.prepared} title="Get it ready">
         {status?.prepared ? (
           <div className="flex items-center gap-2 text-xs text-pz-subtext">
-            Ready in Zomboid\Workshop.
+            Ready in {osPath('Zomboid', 'Workshop')}.
             {status.itemDir && <button onClick={() => window.electronAPI.workshop.openFolder(status.itemDir!)} className="btn-ghost text-xs py-0.5 px-2"><FolderOpen size={11} /> Open folder</button>}
             <button onClick={prepare} disabled={!!busy} className="underline text-pz-muted hover:text-pz-text">refresh the files</button>
           </div>

@@ -12,6 +12,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import { useLeaveGuard } from '../lib/leaveGuard'
 import { steamImageUrl } from '../../shared/workshopItem'
 import { freeGamePort, freeRconPort } from '../../shared/ports'
+import { fallbackServerDir } from '../lib/platform'
 import { ModdedPresetList, ReadyToBuild } from '../components/ModdedPresets'
 
 type Step = 0 | 1 | 2
@@ -74,7 +75,7 @@ export default function CreateServer() {
   const [versionWarn, setVersionWarn] = useState<{ pack: ServerPack; path: string; text: string } | null>(null)
   const checkVersion = async (pack: ServerPack, path: string) => {
     const theirs = pack.server.game?.branch
-    const mine = theirs ? await window.electronAPI.steamcmd.checkUpdate(settings?.serverInstallPath || 'C:\\PZServer').catch(() => null) : null
+    const mine = theirs ? await window.electronAPI.steamcmd.checkUpdate(settings?.serverInstallPath || fallbackServerDir()).catch(() => null) : null
     if (theirs && mine?.installed && mine.branch !== theirs) {
       const name = (b: string) => (b === 'public' ? 'the normal version' : `the "${b}" version`)
       setVersionWarn({
@@ -98,7 +99,7 @@ export default function CreateServer() {
         name: copyName,
         description: `Copied from a server pack made ${new Date(pack.createdAt).toLocaleDateString()}`,
         buildVersion: pack.server.build,
-        serverInstallPath: settings?.serverInstallPath || 'C:\\PZServer',
+        serverInstallPath: settings?.serverInstallPath || fallbackServerDir(),
         worldSavePath: '',
         port,
         udpPort: port + 1,
@@ -151,7 +152,7 @@ export default function CreateServer() {
         name: name.trim(),
         description: modded ? `${modded.label}: ${modded.tagline}` : '',
         buildVersion: modded?.buildVersion || settings?.buildVersion || 'b42',
-        serverInstallPath: settings?.serverInstallPath || 'C:\\PZServer',
+        serverInstallPath: settings?.serverInstallPath || fallbackServerDir(),
         worldSavePath: '',
         port,
         udpPort: port + 1,
