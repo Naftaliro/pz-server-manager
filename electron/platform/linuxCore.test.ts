@@ -119,17 +119,19 @@ describe("what the app's processes hand on", () => {
 // exactly as given (spaces, quotes, $ and ; are not touched by a shell)
 describe.runIf(process.platform === 'linux')("starting the server without the app's open files", () => {
   it('closes every descriptor above stderr, then runs the script with the arguments as they are', () => {
-    const script = "printf '%s\\n' \"$@\"; ls /proc/$$/fd"
-    // stdio 3 and 4 stand in for the files Chromium leaves open
+    // the last command replaces bash, so ls lists the descriptors the script itself had (plus
+    // its own handle on the folder it reads)
+    const script = "printf '%s\\n' \"$@\"; ls -l /proc/self/fd"
+    // stdio 3 to 5 stand in for the files and sockets Chromium leaves open
     const r = spawnSync('bash', ['-c', CLOSE_FDS_THEN_RUN, 'knox-server', '-c', script, 'x', '-servername', 'My Server', "it's $HOME; echo injected", '-cachedir=/home/me/Zomboid/Knox servers/My Server'], {
-      stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe', 'pipe'], encoding: 'utf-8',
     })
     const lines = r.stdout.trim().split('\n')
     expect(lines.slice(0, 4)).toEqual(['-servername', 'My Server', "it's $HOME; echo injected", '-cachedir=/home/me/Zomboid/Knox servers/My Server'])
-    const fds = lines.slice(4).map(Number)
-    expect(fds).not.toContain(3)
-    expect(fds).not.toContain(4)
-    expect(fds.filter(n => n > 2).length).toBeLessThanOrEqual(1) // only ls's own handle on the folder, if any
+    const open = lines.slice(4).map(l => l.match(/ (\d+) -> (.*)$/)).filter(m => m !== null).map(m => ({ fd: Number(m![1]), to: m![2] }))
+    expect(open.map(o => o.fd)).toEqual(expect.arrayContaining([0, 1, 2]))
+    // above stderr: nothing handed down from the parent, only ls reading /proc
+    for (const o of open.filter(o => o.fd > 2)) expect(o.to, `fd ${o.fd}`).toMatch(/^\/proc\//)
   })
 })
 
