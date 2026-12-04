@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { spawnSync } from 'child_process'
 import {
-  parseProcStat, parseCmdline, serverNameOf, pickServerPids, descendantsOf, patchVmMemory, childEnv,
+  parseProcStat, parseCmdline, serverNameOf, pickServerPids, descendantsOf, patchVmMemory, childEnv, CLOSE_FDS_THEN_RUN,
   desktopExecArg, autostartEntry, autostartExec, isAppImage, parseChecksums, isElf32, looksLikeMissingLibs,
   gameDataFolderFor, outputFileName, lastLines,
 } from './linuxCore'
@@ -111,6 +112,25 @@ describe("what the app's processes hand on", () => {
   it('changes nothing outside an AppImage', () => {
     const env = { PATH: '/usr/bin', LD_LIBRARY_PATH: '/opt/lib' }
     expect(childEnv(env)).toEqual(env)
+  })
+})
+
+// a real bash on Linux: the server gets none of the app's open files, and its arguments arrive
+// exactly as given (spaces, quotes, $ and ; are not touched by a shell)
+describe.runIf(process.platform === 'linux')('starting the server without the app's open files', () => {
+  it('closes every descriptor above stderr, then runs the script with the arguments as they are', () => {
+    const script = "printf '%s\n' \"$@\"; ls /proc/$$/fd"
+    // stdio 3 and 4 stand in for the files Chromium leaves open
+    const r = spawnSync('bash', ['-c', CLOSE_FDS_THEN_RUN, 'knox-server', '-c', script, 'x', '-servername', 'My Server', "it's $HOME; echo injected", '-cachedir=/home/me/Zomboid/Knox servers/My Server'], {
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], encoding: 'utf-8',
+    })
+    const lines = r.stdout.trim().split('
+')
+    expect(lines.slice(0, 4)).toEqual(['-servername', 'My Server', "it's $HOME; echo injected", '-cachedir=/home/me/Zomboid/Knox servers/My Server'])
+    const fds = lines.slice(4).map(Number)
+    expect(fds).not.toContain(3)
+    expect(fds).not.toContain(4)
+    expect(fds.filter(n => n > 2).length).toBeLessThanOrEqual(1) // only ls's own handle on the folder, if any
   })
 })
 

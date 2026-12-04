@@ -106,6 +106,16 @@ export function patchVmMemory(json: string, memoryMb: number): string | null {
 }
 
 // ── What the app's processes hand on ─────────────────────────────────────────
+// Chromium keeps some of its files open without close-on-exec (app.asar, icudtl.dat, the V8
+// snapshot, event fds), so a program the app starts gets them too. For the game server that
+// would hold the AppImage's mount open for as long as the server runs (it often outlives the
+// app), and it leaks the app's files into it. So the server is started through bash, which
+// closes every descriptor above stderr and then runs start-server.sh with the arguments
+// exactly as given ("$@": no shell parsing of them).
+// Use: spawn('bash', ['-c', CLOSE_FDS_THEN_RUN, 'knox-server', '/path/start-server.sh', ...args])
+export const CLOSE_FDS_THEN_RUN =
+  'for fd in /proc/$$/fd/*; do n=${fd##*/}; if [ "$n" -gt 2 ] 2>/dev/null; then eval "exec $n<&-" 2>/dev/null; fi; done; exec bash "$@"'
+
 // Inside an AppImage the app runs with the AppImage's own folders in LD_LIBRARY_PATH and
 // friends. The game server and SteamCMD bring their own libraries and shouldn't pick up the
 // app's, so those entries are taken out of what they get

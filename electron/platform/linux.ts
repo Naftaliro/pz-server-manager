@@ -11,7 +11,7 @@ import {
 } from 'fs'
 import { readdir, readFile, stat } from 'fs/promises'
 import {
-  parseProcStat, parseCmdline, serverNameOf, pickServerPids, descendantsOf, patchVmMemory, childEnv,
+  parseProcStat, parseCmdline, serverNameOf, pickServerPids, descendantsOf, patchVmMemory, childEnv, CLOSE_FDS_THEN_RUN,
   LIBS32, isElf32, outputFileName, lastLines, gameDataFolderFor,
 } from './linuxCore'
 import { libs32Advice, parseOsRelease } from '../../shared/platform'
@@ -180,9 +180,10 @@ async function launchServer(o: ServerLaunch): Promise<void> {
   // read and write: the server is a writer of its own pipe too, so it never sees the end of it
   const inFd = hasPipe ? openSync(pipe!, fsc.O_RDWR) : null
   try {
-    // no shell in between: every argument goes to start-server.sh as it is, spaces and all.
+    // every argument goes to start-server.sh as it is, spaces and all ("$@" in
+    // CLOSE_FDS_THEN_RUN, which first closes the app's files the server would inherit).
     // detached = its own session, so it keeps running when the app closes
-    const child = spawn('bash', [join(o.serverDir, 'start-server.sh'), '-servername', o.serverName, '-adminpassword', o.adminPassword, `-cachedir=${o.dataPath}`], {
+    const child = spawn('bash', ['-c', CLOSE_FDS_THEN_RUN, 'knox-server', join(o.serverDir, 'start-server.sh'), '-servername', o.serverName, '-adminpassword', o.adminPassword, `-cachedir=${o.dataPath}`], {
       cwd: o.serverDir,
       env: childEnv(process.env),
       detached: true,
