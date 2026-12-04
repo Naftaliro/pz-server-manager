@@ -12,6 +12,7 @@ import { logSummary } from './serverLog'
 import { IS_WINDOWS, platform } from '../platform'
 import { readFileSync } from 'fs'
 import { parseOsRelease } from '../../shared/platform'
+import { scrubIps } from '../../shared/scrubIps'
 
 // "Copy diagnostics": one paste-able report so a friend saying "it doesn't work"
 // turns into something fixable. Gets pasted into public GitHub issues, so
@@ -41,19 +42,13 @@ function secrets(): string[] {
   return [...found].filter(s => s && s.length >= 4).sort((a, b) => b.length - a.length)
 }
 
-const isPrivateIp = (ip: string) =>
-  /^(10\.|127\.|192\.168\.|169\.254\.|0\.)/.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
-
 function scrub(text: string, hidden: string[]): string {
   let out = text
   for (const s of hidden) out = out.split(s).join('<password>')
   const user = os.userInfo().username
   if (user) out = out.replace(new RegExp(`(\\\\Users\\\\|/Users/|/home/)${user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gi'), '$1<user>')
   out = out.replace(/\b7656119\d{10}\b/g, '<steamid>')
-  // game versions look like IPs too (42.12.3.1), keep anything labelled as a version
-  out = out.replace(/\b(\d{1,3}\.){3}\d{1,3}\b/g, (ip, _octet, offset: number, all: string) =>
-    isPrivateIp(ip) || /(version|build|v)[\s:=]*$/i.test(all.slice(Math.max(0, offset - 12), offset)) ? ip : '<public ip>')
-  return out
+  return scrubIps(out)
 }
 
 // What the last start's log says, boiled down (see logSummary). The log is one start's worth
