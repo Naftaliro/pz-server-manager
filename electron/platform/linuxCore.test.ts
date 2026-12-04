@@ -117,15 +117,14 @@ describe("what the app's processes hand on", () => {
 
 // a real bash on Linux: the server gets none of the app's open files, and its arguments arrive
 // exactly as given (spaces, quotes, $ and ; are not touched by a shell)
-describe.runIf(process.platform === 'linux')('starting the server without the app's open files', () => {
+describe.runIf(process.platform === 'linux')("starting the server without the app's open files", () => {
   it('closes every descriptor above stderr, then runs the script with the arguments as they are', () => {
-    const script = "printf '%s\n' \"$@\"; ls /proc/$$/fd"
+    const script = "printf '%s\\n' \"$@\"; ls /proc/$$/fd"
     // stdio 3 and 4 stand in for the files Chromium leaves open
     const r = spawnSync('bash', ['-c', CLOSE_FDS_THEN_RUN, 'knox-server', '-c', script, 'x', '-servername', 'My Server', "it's $HOME; echo injected", '-cachedir=/home/me/Zomboid/Knox servers/My Server'], {
       stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], encoding: 'utf-8',
     })
-    const lines = r.stdout.trim().split('
-')
+    const lines = r.stdout.trim().split('\n')
     expect(lines.slice(0, 4)).toEqual(['-servername', 'My Server', "it's $HOME; echo injected", '-cachedir=/home/me/Zomboid/Knox servers/My Server'])
     const fds = lines.slice(4).map(Number)
     expect(fds).not.toContain(3)

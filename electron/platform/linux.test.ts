@@ -90,6 +90,7 @@ vi.mock('child_process', () => {
 })
 
 const { linuxPlatform: linux } = await import('./linux')
+const { CLOSE_FDS_THEN_RUN } = await import('./linuxCore')
 
 const stat = (pid: number, state: string, ppid: number, start: number) =>
   `${pid} (x) ${state} ${ppid} ${pid} ${pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 ${start} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0`
@@ -179,7 +180,8 @@ describe('starting it', () => {
     expect(fake.spawned).toHaveLength(1)
     const s = fake.spawned[0]
     expect(s.command).toBe('bash')
-    expect(s.args).toEqual([`${dir}/start-server.sh`, '-servername', 'Friday', '-adminpassword', 'p a$s"`', '-cachedir=/home/me/Zomboid/Knox servers/Friday'])
+    // through the descriptor-closing bash snippet, the arguments after it untouched
+    expect(s.args).toEqual(['-c', CLOSE_FDS_THEN_RUN, 'knox-server', `${dir}/start-server.sh`, '-servername', 'Friday', '-adminpassword', 'p a$s"`', '-cachedir=/home/me/Zomboid/Knox servers/Friday'])
     expect(s.options).toMatchObject({ cwd: dir, detached: true })
     // memory went into the game's own file, the rest of it as it was
     expect(fake.files.get(`${dir}/ProjectZomboid64.json`)).toBe('{\n\t"vmArgs": [\n\t\t"-Xmx6144m",\n\t\t"-Dzomboid.steam=1"\n\t]\n}\n')
