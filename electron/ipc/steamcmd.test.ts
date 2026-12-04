@@ -5,8 +5,16 @@ vi.mock('electron', () => ({ ipcMain: { handle: () => undefined }, app: { getPat
 
 const { installArgs, workshopDownloadArgs, downloadMods, installFailureMessage, worthRetrying, runServerInstall, onBeforeServerUpdate } = await import('./steamcmd')
 const { installJob } = await import('./busy')
+const { platform, facts } = await import('../platform')
 
-// A stand-in steamcmd.exe: a copy of node.exe that runs fake-steamcmd.js first (NODE_OPTIONS).
+const WIN = process.platform === 'win32'
+// On Linux the app runs SteamCMD's 32-bit programs, so these runs need the 32-bit libraries
+// (lib32gcc-s1); without them the app stops before SteamCMD with its own message
+const CAN_RUN_STEAMCMD = WIN || (process.platform === 'linux' && (await platform.steamCmdMissing()) === null)
+
+// A stand-in SteamCMD. Windows: steamcmd.exe is a copy of node.exe that runs fake-steamcmd.js
+// first (NODE_OPTIONS). Linux: steamcmd.sh is a script that hands its arguments to node
+// running fake-steamcmd.js.
 // Each run takes the next step of the plan: the exit code, and the build and branch it leaves
 // in the install's appmanifest (none = it didn't touch the install)
 type Step = { code: number; build?: string; branch?: string; say?: string }
@@ -27,7 +35,7 @@ const step = plan[Math.min(n, plan.length - 1)]
 const dir = process.argv[process.argv.findIndex(a => a.endsWith('+force_install_dir')) + 1]
 if (step.build) {
   fs.mkdirSync(path.join(dir, 'steamapps'), { recursive: true })
-  fs.writeFileSync(path.join(dir, 'StartServer64.bat'), 'rem')
+  fs.writeFileSync(path.join(dir, process.env.FAKE_STEAM_MARKER), 'x')
   fs.writeFileSync(path.join(dir, 'steamapps', 'appmanifest_380870.acf'), '"AppState"\\n{\\n\\t"buildid"\\t\\t"' + step.build + '"\\n' + (step.branch && step.branch !== 'public' ? '\\t"UserConfig"\\n\\t{\\n\\t\\t"BetaKey"\\t\\t"' + step.branch + '"\\n\\t}\\n' : '') + '}\\n')
 }
 if (step.say) console.log(step.say)
@@ -35,29 +43,37 @@ process.exit(step.code)
 `
 let fakeDir = ''
 async function fakeSteam(plan: Step[], installed?: { build: string; branch?: string }) {
-  const { mkdtempSync, writeFileSync, copyFileSync, mkdirSync, existsSync } = await import('fs')
+  const { mkdtempSync, writeFileSync, copyFileSync, mkdirSync, existsSync, chmodSync } = await import('fs')
   const { join } = await import('path')
-  if (!fakeDir || !existsSync(join(fakeDir, 'steamcmd.exe'))) {
+  const exeName = WIN ? 'steamcmd.exe' : 'steamcmd.sh'
+  if (!fakeDir || !existsSync(join(fakeDir, exeName))) {
     fakeDir = mkdtempSync(join(tmpdir(), 'pzm-fakesteam-'))
-    copyFileSync(process.execPath, join(fakeDir, 'steamcmd.exe'))
     writeFileSync(join(fakeDir, 'fake-steamcmd.js'), FAKE)
+    if (WIN) copyFileSync(process.execPath, join(fakeDir, exeName))
+    else {
+      const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+      writeFileSync(join(fakeDir, exeName), `#!/bin/bash\nexec ${q(process.execPath)} ${q(join(fakeDir, 'fake-steamcmd.js'))} "$@"\n`)
+      chmodSync(join(fakeDir, exeName), 0o755)
+    }
   }
   const work = mkdtempSync(join(tmpdir(), 'pzm-fakerun-'))
   writeFileSync(join(work, 'plan.json'), JSON.stringify(plan))
   const installDir = join(work, 'server')
   if (installed) {
     mkdirSync(join(installDir, 'steamapps'), { recursive: true })
-    writeFileSync(join(installDir, 'StartServer64.bat'), 'rem')
+    writeFileSync(join(installDir, facts.serverMarkers[0]), 'x')
     writeFileSync(join(installDir, 'steamapps', 'appmanifest_380870.acf'), `"AppState"\n{\n\t"buildid"\t\t"${installed.build}"\n${installed.branch && installed.branch !== 'public' ? `\t"UserConfig"\n\t{\n\t\t"BetaKey"\t\t"${installed.branch}"\n\t}\n` : ''}}\n`)
   }
   process.env.FAKE_STEAM_PLAN = join(work, 'plan.json')
-  process.env.NODE_OPTIONS = `--require ${join(fakeDir, 'fake-steamcmd.js')}`
+  process.env.FAKE_STEAM_MARKER = facts.serverMarkers[0]
+  // Linux runs the fake as node's main script, so it mustn't be required a second time
+  process.env.NODE_OPTIONS = WIN ? `--require ${join(fakeDir, 'fake-steamcmd.js')}` : ''
   const { readFileSync } = await import('fs')
   const runs = () => { try { return readFileSync(join(work, 'runs.txt'), 'utf-8').split('\n').filter(Boolean).length } catch { return 0 } }
-  return { exe: join(fakeDir, 'steamcmd.exe'), installDir, runs }
+  return { exe: join(fakeDir, exeName), installDir, runs }
 }
 
-describe.runIf(process.platform === 'win32')('updating a server install', () => {
+describe.runIf(CAN_RUN_STEAMCMD)('updating a server install', () => {
   const restoreEnv = { ...process.env }
   const done = () => { process.env.NODE_OPTIONS = restoreEnv.NODE_OPTIONS || ''; if (!restoreEnv.NODE_OPTIONS) delete process.env.NODE_OPTIONS }
 
@@ -167,7 +183,6 @@ describe('installFailureMessage', () => {
 const INJECTED = ['0', '1 & calc.exe', '2392709985" & whoami > %TEMP%\\x.txt & "', '3|powershell -c evil', '4\r\n+quit']
 
 // full paths the way the OS the tests run on writes them (the Linux build runs them too)
-const WIN = process.platform === 'win32'
 const SPACED = WIN ? 'C:\\Program Files (x86)\\PZ Server' : '/home/me/PZ Server'
 const PLAIN = WIN ? 'C:\\PZServer' : '/home/me/PZServer'
 const AMP = WIN ? 'D:\\Servers\\PZ & Friends' : '/srv/PZ & Friends'

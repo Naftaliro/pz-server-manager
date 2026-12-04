@@ -60,6 +60,63 @@ describe.runIf(process.platform === 'win32')('allowed files and folders', () => 
   })
 })
 
+// the same checks on a real Linux file system: symlinks instead of junctions, case matters,
+// scripts and programs are refused like .exe and .bat are on Windows
+describe.runIf(process.platform === 'linux')('allowed files and folders on Linux', () => {
+  let base: string, zomboid: string, server: string, outside: string
+  beforeAll(() => {
+    base = mkdtempSync(join(tmpdir(), 'pzm-paths-'))
+    zomboid = join(base, 'Zomboid')
+    server = join(zomboid, 'Server')
+    outside = join(base, 'elsewhere')
+    for (const d of [server, join(zomboid, 'mods', 'Fix', 'media', 'lua'), outside]) mkdirSync(d, { recursive: true })
+    writeFileSync(join(server, 'Main.ini'), 'PVP=true')
+    writeFileSync(join(outside, 'secret.ini'), 'x')
+    writeFileSync(join(outside, 'tool.sh'), '#!/bin/sh')
+    symlinkSync(outside, join(server, 'link'), 'dir')
+    // a file link inside the Server folder that points at a file outside it
+    symlinkSync(join(outside, 'secret.ini'), join(server, 'Evil.ini'))
+  })
+  afterAll(() => rmSync(base, { recursive: true, force: true }))
+
+  const roots = () => [server]
+  const none = new Set<string>()
+
+  it("reads and writes the servers' config files, new ones too", () => {
+    expect(allowedFile(join(server, 'Main.ini'), roots(), none)).toBe(join(server, 'Main.ini'))
+    expect(allowedFile(join(server, 'Main_SandboxVars.lua'), roots(), none)).toBe(join(server, 'Main_SandboxVars.lua'))
+  })
+
+  it('turns away everything else', () => {
+    for (const bad of [
+      join(server, '..', 'mods', 'Fix', 'media', 'lua', 'evil.lua'),   // .. out of the Server folder
+      join(server, 'link', 'secret.ini'),                              // folder link out of it
+      join(server, 'Evil.ini'),                                        // file link out of it
+      join(outside, 'secret.ini'),
+      join(server, 'run.sh'), join(server, 'x'), join(server, 'Main.ini.sh'), join(server, 'x.desktop'),
+      join(server, 'Main.ini').toUpperCase(),                          // case matters on Linux
+      'Server/Main.ini', '/etc/passwd', `${join(server, 'Main.ini')}\0.ini`, '~other/Main.ini', '', 42, null,
+    ]) expect(allowedFile(bad, roots(), none), String(bad)).toBeNull()
+  })
+
+  it('a file the user picked in a dialog is fine wherever it is, by its exact case', () => {
+    const picked = new Set([join(outside, 'secret.ini')])
+    expect(allowedFile(join(outside, 'secret.ini'), roots(), picked)).toBe(join(outside, 'secret.ini'))
+    expect(allowedFile(join(outside, 'SECRET.ini'), roots(), picked)).toBeNull()
+    expect(allowedFile(join(outside, 'other.ini'), roots(), picked)).toBeNull()
+  })
+
+  it("only opens folders, never files or programs, and only the app's own", () => {
+    expect(allowedFolder(zomboid, [zomboid])).toBe(zomboid)
+    expect(allowedFolder(join(zomboid, 'mods'), [zomboid])).toBe(join(zomboid, 'mods'))
+    expect(allowedFolder('/tmp', [zomboid])).toBeNull()
+    expect(allowedFolder(join(server, 'Main.ini'), [zomboid])).toBeNull()
+    expect(allowedFolder(join(outside, 'tool.sh'), [base])).toBeNull()
+    expect(allowedFolder(join(server, 'link'), [zomboid])).toBeNull()
+    expect(allowedFolder(join(zomboid, '..', 'elsewhere'), [zomboid])).toBeNull()
+  })
+})
+
 describe('path helpers', () => {
   it('expands %VARS% and refuses what is not a plain local path', () => {
     expect(localPath('%USERPROFILE%\\Zomboid', { USERPROFILE: 'C:\\Users\\Me' }, 'windows')).toBe('C:\\Users\\Me\\Zomboid')
