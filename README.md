@@ -12,9 +12,16 @@ host a Project Zomboid server without touching ini files or command lines, or jo
 
 ## download
 
-grab `Knox-Launcher-Setup-x.x.x.exe` from [releases](https://github.com/Naftaliro/pz-server-manager/releases/latest) and run it. it installs, puts a shortcut on your desktop and opens. prefer portable? grab the zip and run `PZ Server Manager.exe` from the extracted folder (the exe kept its old name).
+grab `Knox-Launcher-Setup-x.x.x.exe` from [releases](https://github.com/Naftaliro/pz-server-manager/releases/latest) and run it. it installs, puts a shortcut on your desktop and opens. prefer portable? grab `Knox.Launcher-x.x.x-win.zip`, unzip it into a folder of its own and run `PZ Server Manager.exe` from there (the exe kept its old name). don't run it from inside the zip.
 
 Windows 10 or 11, 64-bit. the app is signed, so Windows shows the publisher as **Mitchell Berg**. for a while after a new release Windows might still say it "protected your pc", because it wants to see enough downloads first. click **more info**, check the publisher says Mitchell Berg, then **run anyway**.
+
+### what you need
+
+- **download**: the installer is about 112 MB. the portable zip is 142 MB (1.6.2) and about 340 MB unzipped
+- **disk**: about 7 GB for the game server, plus mods (the ready-made servers add 8 MB to 709 MB) and backups, which only store what changed. 10 GB free is a good start
+- **memory**: each server gets 8 GB by default. the app warns below 4 GB and won't start a server set higher than your pc's memory minus 2 GB, so 12 GB of RAM runs one server at the default, and 16 GB or more if you also play on the same pc
+- **network**: udp 16261 and 16262 for friends outside your house, or a playit.gg tunnel (see [friends can't join?](#friends-cant-join))
 
 ### linux
 
@@ -189,6 +196,12 @@ more guides: [host a Build 42 server](https://3hz.dev/knox/guides/host-project-z
 on Linux it's the same layout with forward slashes: server files in `~/PZServer`, servers in `~/Zomboid/Knox servers/[ServerName]/`, SteamCMD in `~/.local/share/knox-launcher/steamcmd/`, the app's own stuff in `~/.config/pz-server-manager/` (app settings → open app data folder goes straight there). the server's console input is a named pipe in `$XDG_RUNTIME_DIR/knox-launcher/`, only your user can write to it.
 
 fix mods that aren't on the workshop are explained in [local-mods/README.md](local-mods/README.md).
+
+## roadmap
+
+- **next release**: the Linux beta (AppImage and .deb). still to test on Linux: backups and rollback, the daily restart, the RCON fallback, joining through Proton, AppImage self-updates, a real desktop instead of WSL, and Arch-based distros
+- **every game update**: re-check the ready-made modded servers so their "checked on" badge stays current
+- **mac**: not right now
 
 ## building it
 
