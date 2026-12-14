@@ -1,8 +1,8 @@
-# Knox Launcher: Project Zomboid server manager for Windows
+# Knox Launcher: Project Zomboid server manager for Windows and Linux
 
 host a Project Zomboid server without touching ini files or command lines, or join a friend's with exactly their mods and fixes. free, open source, Build 42 ready.
 
-**[download for Windows](https://github.com/Naftaliro/pz-server-manager/releases/latest)** · [website and guides](https://3hz.dev/knox/) · *(used to be called PZ Server Manager)*
+**[download for Windows or Linux](https://github.com/Naftaliro/pz-server-manager/releases/latest)** · [website and guides](https://3hz.dev/knox/) · *(used to be called PZ Server Manager)*
 
 ![joining a friend's server: open their server pack, match their mods, play](docs/screenshots/join-flow.gif)
 
@@ -15,6 +15,33 @@ host a Project Zomboid server without touching ini files or command lines, or jo
 grab `Knox-Launcher-Setup-x.x.x.exe` from [releases](https://github.com/Naftaliro/pz-server-manager/releases/latest) and run it. it installs, puts a shortcut on your desktop and opens. prefer portable? grab the zip and run `PZ Server Manager.exe` from the extracted folder (the exe kept its old name).
 
 Windows 10 or 11, 64-bit. the app is signed, so Windows shows the publisher as **Mitchell Berg**. for a while after a new release Windows might still say it "protected your pc", because it wants to see enough downloads first. click **more info**, check the publisher says Mitchell Berg, then **run anyway**.
+
+### linux
+
+64-bit Intel or AMD, any desktop distro (Ubuntu, Debian, Mint, Fedora, Arch, Steam Deck desktop mode). two downloads on the [releases](https://github.com/Naftaliro/pz-server-manager/releases/latest) page:
+
+- **`Knox-Launcher-x.x.x-x86_64.AppImage`**: one file, works on any distro and updates itself. put it somewhere it can stay (like `~/Applications`), then `chmod +x Knox-Launcher-*.AppImage` (or right click → properties → allow running as a program) and open it. on Ubuntu 24.04 and newer an AppImage can't use Chromium's sandbox, so either start it with `--no-sandbox` or use the .deb
+- **`knox-launcher_x.x.x_amd64.deb`**: for Debian, Ubuntu and Mint. `sudo apt install ./knox-launcher_*_amd64.deb`. it shows up in your app menu. it doesn't update itself, the app tells you when there's a new one and opens the releases page
+
+Linux builds aren't code signed (Linux has nothing like Windows' signing). every release has a `SHA256SUMS.txt` written by the same GitHub Actions run that built the files, check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing`. the AppImage checks its own updates against it before it swaps itself out.
+
+**SteamCMD needs 32-bit libraries.** Valve's download tool is a 32-bit program. if they're missing the app says so and gives you the command for your distro, it never runs sudo itself:
+
+| distro | command |
+|---|---|
+| Ubuntu, Debian, Mint | `sudo apt install lib32gcc-s1` |
+| Fedora | `sudo dnf install glibc.i686 libstdc++.i686` |
+| Arch, Manjaro, EndeavourOS | turn on `[multilib]` in `/etc/pacman.conf`, then `sudo pacman -S lib32-gcc-libs` |
+| openSUSE | `sudo zypper install glibc-32bit libgcc_s1-32bit` |
+| Steam Deck | nothing, SteamOS has them |
+
+**what's different on Linux:**
+
+- the server runs in the background instead of a console window. what it prints is on its console tab like on Windows, and in `_pzm_output_[ServerName].txt` next to the server files
+- the memory slider writes `-Xms`/`-Xmx` into the server's `ProjectZomboid64.json` every start (Steam puts the original back on updates, the app sets it again)
+- no firewall button: most desktops don't block the server. if you turned on ufw or firewalld, app settings shows the command that opens the game ports (UDP only, never RCON)
+- "start Knox Launcher when you log in" adds `~/.config/autostart/knox-launcher.desktop`
+- playing with Flatpak or Snap Steam, or the Windows game through Proton? its Zomboid folder is somewhere else (inside the Flatpak's or Snap's own folder, or the Proton prefix). the app looks there when it finds the game in play
 
 ## new in 1.6
 
@@ -141,7 +168,7 @@ the long version, with CGNAT and accounts and mods: [friends can't join your Pro
 
 **a mod got pulled from the workshop / an update broke it?** if mod backups were on, the mods tab can switch to your saved copy. friends get it from your server pack (packs can hold up to 50 MB).
 
-**mac or linux?** not right now, Windows only.
+**mac or linux?** linux yes (see [linux](#linux)), mac not right now.
 
 **something broken?** app settings → **copy diagnostics**, then [open an issue](https://github.com/Naftaliro/pz-server-manager/issues/new/choose) and paste it in. read it first, it has your server names and the end of your server logs.
 
@@ -159,6 +186,8 @@ more guides: [host a Build 42 server](https://3hz.dev/knox/guides/host-project-z
 - the app's own stuff: `%APPDATA%\pz-server-manager\` (`profiles.json`, `settings.json`)
 - one Windows setting: QuickEdit is turned off for the server's console window only (`HKCU\Console\PZ Server - [ServerName]`), because clicking inside that window would freeze the server
 
+on Linux it's the same layout with forward slashes: server files in `~/PZServer`, servers in `~/Zomboid/Knox servers/[ServerName]/`, SteamCMD in `~/.local/share/knox-launcher/steamcmd/`, the app's own stuff in `~/.config/pz-server-manager/` (app settings → open app data folder goes straight there). the server's console input is a named pipe in `$XDG_RUNTIME_DIR/knox-launcher/`, only your user can write to it.
+
 fix mods that aren't on the workshop are explained in [local-mods/README.md](local-mods/README.md).
 
 ## building it
@@ -170,7 +199,10 @@ npm install
 npm run dev        # dev mode
 npm test           # tests
 npm run build:win  # windows build, ends up in release/
+npm run build:linux  # AppImage and .deb, on Linux (release/)
 ```
+
+the Linux files need a Linux machine to build (the AppImage needs symlinks and the .deb needs fpm), GitHub Actions builds them on Ubuntu next to the Windows ones.
 
 the ready-made modded servers are checked with `scripts/verify-presets.mjs`: `refresh` re-reads the mods after changing a list, and `verify --update` test-starts each one on a real dedicated server. run it after every game update and before every release, then commit `src/lib/presetData.json` (the app's "checked on 42.x" badge comes from it). details in the script's `--help`.
 
@@ -178,7 +210,7 @@ made with electron, react, typescript, tailwind, zustand and vite. catppuccin mo
 
 ## Code signing policy
 
-Releases are signed with [Microsoft Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview), certificate issued to Mitchell Berg. They're built and signed by [GitHub Actions](.github/workflows/build.yml) straight from this repo. Who can commit and approve releases, what gets signed and the privacy policy are in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+Windows releases are signed with [Microsoft Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview), certificate issued to Mitchell Berg. They're built and signed by [GitHub Actions](.github/workflows/build.yml) straight from this repo. Linux builds come from the same run and aren't signed; `SHA256SUMS.txt` in each release has their checksums. Who can commit and approve releases, what gets signed and the privacy policy are in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 ## license
 

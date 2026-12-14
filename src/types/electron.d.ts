@@ -1,4 +1,5 @@
 interface ElectronAPI {
+  platform: { os: import('../../shared/platform').HostOS }
   window: {
     minimize: () => void
     maximize: () => void
@@ -7,6 +8,8 @@ interface ElectronAPI {
   shell: {
     openExternal: (url: string) => void
     openPath: (path: string) => Promise<string>
+    // the app's own data folder (settings, servers)
+    openAppData: () => Promise<string>
   }
   playit: {
     state: () => Promise<PlayitStateInfo>
@@ -17,16 +20,17 @@ interface ElectronAPI {
   }
   network: {
     checkUpnp: (port: number, publicIp: string | null) => Promise<UpnpReportInfo>
-    // exists = every server's game ports are allowed (same as upToDate)
-    firewallStatus: () => Promise<{ exists: boolean; upToDate: boolean; oldRule: boolean; anyRule: boolean; ports: number[]; unknown: boolean }>
+    // exists = every server's game ports are allowed (same as upToDate). unsupported: the app
+    // doesn't manage a firewall here (Linux), ports is what to open by hand
+    firewallStatus: () => Promise<{ exists: boolean; upToDate: boolean; oldRule: boolean; anyRule: boolean; ports: number[]; unknown: boolean; unsupported?: boolean }>
     addFirewallRule: (serverInstallPath: string) => Promise<{ success: boolean; message?: string }>
     removeFirewallRule: () => Promise<{ success: boolean; message?: string }>
   }
   system: {
     info: () => Promise<{ totalMemMb: number; platform: string }>
-    // no argument: read the current setting
+    // start when the user logs in (Windows: with Windows). No argument: read the current setting
     startWithWindows: (on?: boolean) => Promise<boolean>
-    // why this copy can't start with Windows (it's running from a temp folder), null when it can
+    // why this copy can't start at login (it's running from a temp folder), null when it can
     startupProblem: () => Promise<string | null>
   }
   discord: {
@@ -70,7 +74,8 @@ interface ElectronAPI {
     onProgress: (callback: (data: { stage: string; pct: number }) => void) => () => void
   }
   steamcmd: {
-    download: (targetDir: string) => Promise<{ success: boolean; path?: string; message: string }>
+    // command: what to run first when SteamCMD can't run here yet (Linux's 32-bit libraries)
+    download: (targetDir: string) => Promise<{ success: boolean; path?: string; message: string; command?: string }>
     // branch: switch the install to this Steam branch. Left out, an update keeps the install's own branch
     installServer: (
       steamcmdPath: string,

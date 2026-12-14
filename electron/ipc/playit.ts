@@ -13,8 +13,10 @@ import net from 'net'
 // Their IPC is newline-delimited JSON over \\.\pipe\playitd-system (ipc_version 2 as of agent 1.0.x).
 // If that ever changes we fall back to an address the user pastes in.
 
-// Off until playit approves us as a third-party app (see src/lib/features.ts)
-export const PLAYIT_INTEGRATION = false
+// Off until playit approves us as a third-party app (see src/lib/features.ts). Windows only
+// when it's on: it installs with winget and talks to the agent over a Windows named pipe.
+// On Linux the guide (links and a pasted address) is all there is
+export const PLAYIT_INTEGRATION = false && process.platform === 'win32'
 
 const PIPE = '\\\\.\\pipe\\playitd-system'
 const IPC_VERSION = 2

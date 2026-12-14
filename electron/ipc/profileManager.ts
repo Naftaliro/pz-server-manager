@@ -7,7 +7,7 @@ import { withValidWorkshopIds, type ModInfo, type ModSnapshot } from '../../shar
 import { dropOldSandboxDefaults, SANDBOX_SETTINGS_VERSION } from '../../shared/profileMigrations'
 import type { SettingsTree } from '../../shared/gameConfig'
 import { SECRET_INI_KEYS } from '../../shared/serverPack'
-import { ownDataFolder, expandDataPath } from '../../shared/dataFolder'
+import { ownDataFolder, expandDataPath } from './dataPaths'
 import { freeGamePort, freeRconPort, copyName } from '../../shared/ports'
 
 export interface ModEntry {
@@ -243,7 +243,7 @@ function uniqueServerName(name: string, profiles: ServerProfile[]): string {
   const taken = new Set(profiles.map(p => getServerName(p).toLowerCase()))
   let candidate = base
   // a leftover data folder of a deleted server with that name would hand it the old world
-  const free = (c: string) => !taken.has(c.toLowerCase()) && !existsSync(expandDataPath(ownDataFolder(c), process.env))
+  const free = (c: string) => !taken.has(c.toLowerCase()) && !existsSync(expandDataPath(ownDataFolder(c)))
   for (let n = 2; !free(candidate); n++) candidate = `${base}_${n}`
   return candidate
 }

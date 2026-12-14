@@ -48,6 +48,12 @@ describe('startupProblem', () => {
     expect(startupProblem('D:\\Games\\Knox Launcher\\Knox Launcher.exe', [temp])).toBeNull()
     expect(startupProblem(NEW_EXE, [temp])).toBeNull()
   })
+  it('on Linux, turns down an AppImage in /tmp and takes one anywhere else', () => {
+    expect(startupProblem('/tmp/Knox-Launcher-1.7.0-x86_64.AppImage', ['/tmp', '/var/tmp'], 'linux')).toMatch(/temporary folder/)
+    expect(startupProblem('/tmp/Knox-Launcher-1.7.0-x86_64.AppImage', ['/tmp'], 'linux')).not.toMatch(/Windows|zip/)
+    expect(startupProblem('/home/me/Applications/Knox-Launcher-1.7.0-x86_64.AppImage', ['/tmp', '/var/tmp'], 'linux')).toBeNull()
+    expect(startupProblem('/tmpfoo/Knox.AppImage', ['/tmp'], 'linux')).toBeNull()
+  })
 })
 
 describe('secondLaunch', () => {

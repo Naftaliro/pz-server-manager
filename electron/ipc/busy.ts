@@ -4,7 +4,7 @@
 // gets the list (busy:list, busy:changed) to grey out Start and to show a job that's still
 // going after it was away from the page. No Electron in here, for the tests.
 
-import { win32 } from 'path'
+import { pathKey } from '../platform'
 
 export type BusyKind = 'game-update' | 'rollback' | 'wipe' | 'data-folder'
 
@@ -36,7 +36,7 @@ const jobs = new Map<number, BusyJob>()
 let nextId = 1
 let listener: ((jobs: BusyJob[]) => void) | null = null
 
-const installKey = (dir: string) => win32.resolve(dir).toLowerCase()
+const installKey = (dir: string) => pathKey(dir)
 
 export function onBusyChange(fn: ((jobs: BusyJob[]) => void) | null) {
   listener = fn

@@ -8,6 +8,7 @@ import { loadSettings } from './appSettings'
 import { allowedFolder } from './allowedPaths'
 import { enabledIds, isWorkshopId } from '../../shared/modCore'
 import { buildWorkshopTxt, readWorkshopId, cantUploadReason } from '../../shared/workshopItem'
+import { playerDataDir } from './client'
 
 // ---------------------------------------------------------------------------
 // Fix mods on the Workshop: a local fix mod only reaches players if they copy it
@@ -18,7 +19,7 @@ import { buildWorkshopTxt, readWorkshopId, cantUploadReason } from '../../shared
 
 // The host's own game folder, where the game's uploader looks (Zomboid\Workshop)
 function workshopRoot(): string {
-  return join(resolveDataPath(loadSettings().clientDataDir), 'Workshop')
+  return join(playerDataDir(), 'Workshop')
 }
 
 function readWorkshopTitle(txtPath: string): string | null {

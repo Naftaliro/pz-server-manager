@@ -15,10 +15,10 @@ Only the maintainer can see the report. You'll get a reply within a few days. On
 
 ## What counts
 
-Anything that lets someone else run code on your PC, read or change your files, get your Steam Web API key or server passwords, or slip unsigned code past the updater. That includes problems in how the app handles workshop ids, collection imports, server packs, mod files or anything else a stranger could send you.
+Anything that lets someone else run code on your computer, read or change your files, get your Steam Web API key or server passwords, or slip unsigned code past the updater (on Linux: an AppImage that doesn't match the release's `SHA256SUMS.txt`). That includes problems in how the app handles workshop ids, collection imports, server packs, mod files or anything else a stranger could send you.
 
 Bugs in Project Zomboid itself, SteamCMD or Steam Workshop mods go to The Indie Stone, Valve or the mod's author, not here.
 
 ## How releases are protected
 
-Every release is built and signed by GitHub Actions from the public source, and the app checks an update's signature before it installs it. See the [Code signing policy](CODE_SIGNING_POLICY.md).
+Every release is built by GitHub Actions from the public source. The Windows files are signed, and the app checks an update's signature before it installs it. The Linux files aren't signed (Linux has no Authenticode); the AppImage checks an update against the `SHA256SUMS.txt` that the same build run wrote into the release before it replaces itself. See the [Code signing policy](CODE_SIGNING_POLICY.md).

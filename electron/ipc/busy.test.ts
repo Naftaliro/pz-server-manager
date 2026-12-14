@@ -1,9 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import { whileBusy, startBlocker, busyJobs, dismissJob, onBusyChange, installJob, profileJob, oneAtATime } from './busy'
 
-const server = { id: 'a', serverInstallPath: 'C:\\PZ\\server' }
-const other = { id: 'b', serverInstallPath: 'C:\\PZ\\server\\' }
-const elsewhere = { id: 'c', serverInstallPath: 'D:\\Other' }
+// the same folders written the way each OS does (Windows ignores case, Linux doesn't)
+const WIN = process.platform === 'win32'
+const P = WIN
+  ? { server: 'C:\\PZ\\server', slash: 'C:\\PZ\\server\\', otherCase: 'c:\\pz\\SERVER', other: 'D:\\Other', e: 'E:\\x', f: 'F:\\srv', fCase: 'f:\\SRV' }
+  : { server: '/pz/server', slash: '/pz/server/', otherCase: '/pz/./server', other: '/other', e: '/e/x', f: '/f/srv', fCase: '/f//srv' }
+const server = { id: 'a', serverInstallPath: P.server }
+const other = { id: 'b', serverInstallPath: P.slash }
+const elsewhere = { id: 'c', serverInstallPath: P.other }
 
 function gate() {
   let open!: () => void
@@ -14,7 +19,7 @@ function gate() {
 describe('what a start has to wait for', () => {
   it('a game update blocks every server on that install, nothing else', async () => {
     const g = gate()
-    const job = whileBusy({ installDir: 'c:\\pz\\SERVER' }, 'game-update', 'Updating...', () => g.wait)
+    const job = whileBusy({ installDir: P.otherCase }, 'game-update', 'Updating...', () => g.wait)
     expect(startBlocker(server)).toBe("The game server is updating. Start it again when that's done.")
     expect(startBlocker(other)).toMatch(/updating/)
     expect(startBlocker(elsewhere)).toBeNull()
@@ -64,7 +69,7 @@ describe('telling the window', () => {
       const done = busyJobs().find(j => j.profileId === 'x')!
       expect(done.result).toEqual({ success: true, message: 'ok' })
       // a finished one doesn't block anything
-      expect(startBlocker({ id: 'x', serverInstallPath: 'E:\\x' })).toBeNull()
+      expect(startBlocker({ id: 'x', serverInstallPath: P.e })).toBeNull()
       dismissJob(done.id)
       expect(busyJobs().find(j => j.profileId === 'x')).toBeUndefined()
     } finally {
@@ -74,11 +79,11 @@ describe('telling the window', () => {
 
   it('finds the newest job on an install', async () => {
     const g = gate()
-    const job = whileBusy({ installDir: 'F:\\srv' }, 'game-update', 'one', () => g.wait)
-    expect(installJob('f:\\SRV')?.progress).toBe('one')
+    const job = whileBusy({ installDir: P.f }, 'game-update', 'one', () => g.wait)
+    expect(installJob(P.fCase)?.progress).toBe('one')
     g.open()
     await job
-    expect(installJob('F:\\srv')).toBeUndefined()
+    expect(installJob(P.f)).toBeUndefined()
   })
 })
 

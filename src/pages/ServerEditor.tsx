@@ -12,6 +12,7 @@ import { orderModIds } from '../../shared/modCore'
 import { deepMerge, flatten, getPath, pathKey, parseIni, mergeIni } from '../../shared/gameConfig'
 import type { SettingValue, SettingsTree } from '../../shared/gameConfig'
 import { INI_GUIDE, INI_POPULAR, INI_TABS, INI_HIDDEN } from '../../shared/settingsGuide'
+import { osPath, osFacts } from '../lib/platform'
 
 type AppFields = Pick<ServerProfile, 'name' | 'description' | 'buildVersion' | 'serverInstallPath' | 'worldSavePath' | 'memory' | 'adminPassword' | 'serverPassword' | 'launchMode'>
 
@@ -146,7 +147,7 @@ export default function ServerEditor() {
             The Overview page's "Wipe world" makes a backup first, this one doesn't.
           </p>
           <p className="text-xs text-pz-muted mt-1">
-            <code className="text-pz-text">{(form.worldSavePath || '%USERPROFILE%\\Zomboid') + '\\Saves\\Multiplayer\\' + getServerName(profile)}</code>
+            <code className="text-pz-text">{osPath(form.worldSavePath || osFacts().dataFolder, 'Saves', 'Multiplayer', getServerName(profile))}</code>
           </p>
         </div>
         <button onClick={() => setConfirm('wipe')} disabled={running} className="btn-danger flex-shrink-0 disabled:opacity-40" title={running ? 'Stop the server first' : ''}>
@@ -336,11 +337,11 @@ function BasicsTab({ profile, form, set, errors }: {
               <button onClick={() => { set('serverInstallPath', pathFoundAt); setPathStatus('ok') }} className="btn-primary text-xs py-0.5 px-2">Use that</button>
             </p>
           )}
-          {pathStatus === 'notfound' && <p className="text-xs text-pz-red mt-1 flex items-center gap-1"><XCircle size={12} /> No StartServer64.bat in that folder.</p>}
+          {pathStatus === 'notfound' && <p className="text-xs text-pz-red mt-1 flex items-center gap-1"><XCircle size={12} /> No {osFacts().serverLauncher} in that folder.</p>}
         </Field>
-        <Field label="Data folder" hint={'Where the world, settings, players and log live. New servers get their own in Zomboid\\Knox servers. Empty = the shared %USERPROFILE%\\Zomboid. Changing it doesn\'t move the world, use "Give this server its own folder" on the Settings tab for that.'}>
+        <Field label="Data folder" hint={`Where the world, settings, players and log live. New servers get their own in ${osPath('Zomboid', 'Knox servers')}. Empty = the shared ${osFacts().dataFolder}. Changing it doesn't move the world, use "Give this server its own folder" on the Settings tab for that.`}>
           <div className="flex gap-2">
-            <input value={form.worldSavePath || ''} onChange={e => set('worldSavePath', e.target.value)} className="input" placeholder="%USERPROFILE%\Zomboid" />
+            <input value={form.worldSavePath || ''} onChange={e => set('worldSavePath', e.target.value)} className="input" placeholder={osFacts().dataFolder} />
             <button onClick={() => browse('worldSavePath')} className="btn-outline flex-shrink-0" title="Pick the folder"><FolderOpen size={14} /></button>
           </div>
         </Field>

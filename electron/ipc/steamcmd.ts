@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
-import { join, dirname, win32 } from 'path'
+import { join, dirname } from 'path'
 import { existsSync, mkdirSync, readFileSync } from 'fs'
-import { spawn, execFile } from 'child_process'
+import { spawn } from 'child_process'
 import https from 'https'
 import fs from 'fs'
 import { folderSize } from './folderSize'
@@ -15,14 +15,23 @@ import {
   type SteamBranch,
 } from '../../shared/gameVersion'
 import { learnedBuilds } from './gameBuilds'
-import { expandArchiveScript } from './winScripts'
 import { redirectTarget } from './httpsOnly'
 import { followFile } from './logTail'
 import { whileBusy } from './busy'
 import { installDirProblem, insidePickedFolder } from './allowedPaths'
+import { platform, facts, paths, pathKey, HOST_OS, type HostOS } from '../platform'
+import { looksLikeMissingLibs } from '../platform/linuxCore'
+import type { LibsAdvice } from '../../shared/platform'
 
-const STEAMCMD_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip'
 const PZ_SERVER_APP_ID = '380870'
+
+// SteamCMD can't run here until the user installs something (Linux: its 32-bit libraries).
+// The message says what, the window also gets the command to copy
+export class SteamCmdNeedsLibs extends Error {
+  constructor(readonly advice: LibsAdvice) {
+    super(advice.command ? `${advice.message} ${advice.command}` : advice.message)
+  }
+}
 
 // What goes on SteamCMD's command line. SteamCMD runs without a shell (so nothing in here can
 // start another program), and every +command and its arguments are separate items: SteamCMD
@@ -40,7 +49,7 @@ export function installArgs(installDir: string, branch = 'public'): string[] {
 // A branch the user picked for an install that the next install/update switches it to,
 // kept per install folder. Once that's done it's forgotten: the install's own branch (in its
 // manifest) is what updates keep, also when someone switched it outside the app
-const installKey = (dir: string) => win32.resolve(dir).toLowerCase()
+const installKey = (dir: string) => pathKey(dir)
 
 export function chosenBranch(installDir: string): string | undefined {
   const b = loadSettings().serverBranches?.[installKey(installDir)]
@@ -117,18 +126,20 @@ export function workshopDownloadArgs(installDir: string, workshopIds: string[]):
   ]
 }
 
-// A folder for +force_install_dir: a full Windows path. No quotes (Windows doesn't allow
-// them in names) and nothing SteamCMD would read as the start of another +command
+// A folder for +force_install_dir: a full path. No quotes (Windows doesn't allow them in
+// names, and SteamCMD would read one as the end of the path) and nothing SteamCMD would read
+// as the start of another +command
 function checkedDir(dir: string): string {
-  if (typeof dir !== 'string' || !win32.isAbsolute(dir) || /["\0\r\n]/.test(dir) || /(^|\s)\+/.test(dir)) {
+  if (typeof dir !== 'string' || !paths.isAbsolute(dir) || /["\0\r\n]/.test(dir) || /(^|\s)\+/.test(dir)) {
     throw new Error(`"${String(dir)}" isn't a folder SteamCMD can install into.`)
   }
   return dir
 }
 
-// SteamCMD is always our own steamcmd.exe, never some other program the window names
+// SteamCMD is always our own steamcmd.exe (steamcmd.sh on Linux), never some other program
+// the window names
 function checkedSteamCmd(exe: string): string {
-  if (typeof exe !== 'string' || !win32.isAbsolute(exe) || win32.basename(exe).toLowerCase() !== 'steamcmd.exe') {
+  if (!platform.isSteamCmd(exe)) {
     throw new Error(`"${String(exe)}" isn't SteamCMD.`)
   }
   return exe
@@ -152,6 +163,7 @@ export function setupSteamCmdHandlers() {
       const path = await ensureSteamCmd(targetDir)
       return { success: true, path, message: 'SteamCMD ready' }
     } catch (error: unknown) {
+      if (error instanceof SteamCmdNeedsLibs) return { success: false, message: error.advice.message, command: error.advice.command }
       const msg = error instanceof Error ? error.message : String(error)
       return { success: false, message: `Couldn't download SteamCMD (${msg}). Check your internet connection and try again` }
     }
@@ -248,7 +260,7 @@ export function steamBranches(force = false): Promise<SteamBranch[] | null> {
     }
     let out = ''
     await exclusive(() => runSteamCmd(exe, ['+login', 'anonymous', '+app_info_update', '1', '+app_info_print', PZ_SERVER_APP_ID, '+quit'], (l) => { out += l + '\n' }))
-    const branches = parseBranches(out, PZ_SERVER_APP_ID)
+    const branches = parseBranches(out, PZ_SERVER_APP_ID, HOST_OS)
     if (branches.length === 0) return branchCache?.branches || null
     branchCache = { branches, at: Date.now() }
     return branches
@@ -263,7 +275,7 @@ async function currentBuildOf(exe: string, branch: string): Promise<string | und
   try {
     await runSteamCmd(exe, ['+login', 'anonymous', '+app_info_update', '1', '+app_info_print', PZ_SERVER_APP_ID, '+quit'], (l) => { out += l + '\n' })
   } catch { /* use what's known */ }
-  const branches = parseBranches(out, PZ_SERVER_APP_ID)
+  const branches = parseBranches(out, PZ_SERVER_APP_ID, HOST_OS)
   if (branches.length) branchCache = { branches, at: Date.now() }
   return (branches.length ? branches : branchCache?.branches)?.find(b => b.name === branch)?.buildId
 }
@@ -317,25 +329,17 @@ export async function checkServerUpdate(installDir: string): Promise<ServerUpdat
 // Lots of people already have "Project Zomboid Dedicated Server" in their Steam library.
 // No point downloading 7 GB again.
 
-export function steamPath(): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
-      if (err) return resolve(null)
-      const m = stdout.match(/SteamPath\s+REG_SZ\s+(.+)/i)
-      resolve(m ? m[1].trim().replace(/\//g, '\\') : null)
-    })
-  })
-}
-
-// Every Steam library folder (they can be on any drive), from Steam's own list
+// Every Steam library folder (they can be on any drive), from Steam's own list. Where Steam
+// is: the registry on Windows, ~/.steam (or the Flatpak's or Snap's folder) on Linux
 export async function steamLibraries(): Promise<string[]> {
-  const steam = await steamPath()
-  if (!steam) return []
-  const libs = new Set<string>([steam])
-  try {
-    const vdf = readFileSync(join(steam, 'steamapps', 'libraryfolders.vdf'), 'utf-8')
-    for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/gi)) libs.add(m[1].replace(/\\\\/g, '\\'))
-  } catch { /* only the main library then */ }
+  const libs = new Set<string>()
+  for (const steam of await platform.steamRoots()) {
+    libs.add(steam)
+    try {
+      const vdf = readFileSync(join(steam, 'steamapps', 'libraryfolders.vdf'), 'utf-8')
+      for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/gi)) libs.add(HOST_OS === 'windows' ? m[1].replace(/\\\\/g, '\\') : m[1])
+    } catch { /* only the main library then */ }
+  }
   return [...libs]
 }
 
@@ -347,19 +351,23 @@ export async function findSteamInstalledServer(): Promise<string | null> {
   return null
 }
 
+// StartServer64.bat on Windows, start-server.sh on Linux
 export function isServerInstalled(installDir: string): boolean {
-  return existsSync(join(installDir, 'StartServer64.bat')) || existsSync(join(installDir, 'ProjectZomboidServer.bat'))
+  return facts.serverMarkers.some(m => existsSync(join(installDir, m)))
 }
 
 export async function ensureSteamCmd(targetDir: string): Promise<string> {
+  // nothing gets downloaded that can't run here anyway
+  const missing = await platform.steamCmdMissing()
+  if (missing) throw new SteamCmdNeedsLibs(missing)
   if (!existsSync(targetDir)) mkdirSync(targetDir, { recursive: true })
-  const exe = join(targetDir, 'steamcmd.exe')
+  const exe = join(targetDir, platform.steamcmd.exeName)
   if (existsSync(exe)) return exe
 
-  const zipPath = join(targetDir, 'steamcmd.zip')
-  await downloadFile(STEAMCMD_URL, zipPath)
-  await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', expandArchiveScript(zipPath, targetDir)])
-  fs.unlinkSync(zipPath)
+  const archive = join(targetDir, platform.steamcmd.archiveName)
+  await downloadFile(platform.steamcmd.downloadUrl, archive)
+  await platform.unpackSteamCmd(archive, targetDir)
+  fs.unlinkSync(archive)
   await bootstrapSteamCmd(exe)
   return exe
 }
@@ -385,12 +393,17 @@ export function worthRetrying(code: number | null, output: string[]): boolean {
 
 // What went wrong when SteamCMD stopped without installing the server, in plain words.
 // Code 7 is it restarting after updating itself, not a connection problem
-export function installFailureMessage(code: number | null, output: string[], installDir: string): string {
+export function installFailureMessage(code: number | null, output: string[], installDir: string, os: HostOS = HOST_OS): string {
+  if (os === 'linux' && looksLikeMissingLibs(output)) {
+    return "SteamCMD couldn't start because this computer is missing its 32-bit libraries. Try again for the command that installs them"
+  }
   const badBranch = output.map(l => l.match(/ERROR! Failed to set beta '([^']+)'/i)?.[1]).find(Boolean)
   if (badBranch) return `Steam doesn't offer the "${badBranch}" version of the server (anymore). Pick another game version in App settings`
   const reason = output.map(l => l.match(/ERROR! Failed to (?:install|update) app '\d+' \(([^)]+)\)/i)?.[1]).find(Boolean)
   if (reason && /disk write|write failure|access denied/i.test(reason)) {
-    return `Windows wouldn't let SteamCMD write to ${installDir}. Pick a folder you can write to (not inside Program Files) and try again`
+    return os === 'windows'
+      ? `Windows wouldn't let SteamCMD write to ${installDir}. Pick a folder you can write to (not inside Program Files) and try again`
+      : `SteamCMD isn't allowed to write to ${installDir}. Pick a folder you own (one in your home folder) and try again`
   }
   if (reason && /disk space/i.test(reason)) {
     return `There isn't enough free space for the server in ${installDir} (it needs about 8 GB)`
@@ -414,9 +427,13 @@ export function steamProgress(line: string, what: string): string {
 
 // Run steamcmd with the given +commands, feeding each output line to onLine. No shell: the
 // arguments go to steamcmd as they are, so & | > and the like in them are just text
-function runSteamCmd(exe: string, args: string[], onLine: (line: string) => void): Promise<number | null> {
+async function runSteamCmd(exe: string, args: string[], onLine: (line: string) => void): Promise<number | null> {
+  checkedSteamCmd(exe)
+  const missing = await platform.steamCmdMissing()
+  if (missing) throw new SteamCmdNeedsLibs(missing)
+  const run = platform.steamCmdCommand(exe, args)
   return new Promise((resolve, reject) => {
-    const proc = spawn(checkedSteamCmd(exe), args, { cwd: dirname(exe), windowsHide: true })
+    const proc = spawn(run.command, run.args, { cwd: dirname(exe), windowsHide: true, env: run.env })
     const handle = (prefix: string) => (data: Buffer) => {
       for (const line of data.toString().split(/\r?\n/)) {
         const trimmed = line.trim()
@@ -494,7 +511,7 @@ async function installNow(
       const onLine = (line: string) => { output.push(line); if (output.length > 300) output.shift(); sendProgress(line) }
       // piped, SteamCMD holds its output back until it's done, so the "Update state ...
       // progress: 42.17 (3003 / 7124 bytes)" lines only show up in its own console log (every 2 s)
-      const progress = followFile(join(dirname(steamcmdPath), 'logs', 'console_log.txt'), (line) => {
+      const progress = followFile(platform.steamCmdLogs(dirname(steamcmdPath))[0], (line) => {
         const text = line.replace(/^\[[^\]]*\]\s*/, '')
         if (/Update state \(0x[0-9a-f]+\)/i.test(line)) sendProgress(text)
         // its errors (a branch Steam doesn't have...) only show up in this log too
@@ -656,16 +673,5 @@ function downloadFile(url: string, dest: string, redirects = 0): Promise<void> {
       try { fs.unlinkSync(dest) } catch { /* nothing to clean */ }
       reject(err)
     })
-  })
-}
-
-function runCommand(cmd: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(cmd, args, { windowsHide: true })
-    proc.on('close', (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(`Command failed with code ${code}`))
-    })
-    proc.on('error', reject)
   })
 }

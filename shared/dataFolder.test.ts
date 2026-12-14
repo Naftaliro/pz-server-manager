@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ownDataFolder, expandDataPath, sameFolder, sharingWith, serverFiles } from './dataFolder'
+import { ownDataFolder, expandDataPath, sameFolder, sharingWith, serverFiles, backupsFolder, defaultDataFolder } from './dataFolder'
 
 const env = { USERPROFILE: 'C:\\Users\\Me' }
 
@@ -46,5 +46,39 @@ describe('serverFiles', () => {
     expect(files).toContain('Saves\\Multiplayer\\Base')
     expect(files).toContain('db\\Base.db')
     expect(files.some(f => f.includes('Base_copy'))).toBe(false)
+  })
+})
+
+describe('on Linux', () => {
+  const home = { HOME: '/home/me' }
+  it('keeps the game\'s data in ~/Zomboid, each server in Knox servers', () => {
+    expect(defaultDataFolder('linux')).toBe('~/Zomboid')
+    expect(ownDataFolder('Friday_Night', 'linux')).toBe('~/Zomboid/Knox servers/Friday_Night')
+    expect(expandDataPath(ownDataFolder('Friday_Night', 'linux'), home, 'linux')).toBe('/home/me/Zomboid/Knox servers/Friday_Night')
+    expect(expandDataPath(undefined, home, 'linux')).toBe('/home/me/Zomboid')
+  })
+
+  it('expands ~ only at the start, and takes a folder written the Windows way', () => {
+    expect(expandDataPath('/srv/pz/', home, 'linux')).toBe('/srv/pz')
+    expect(expandDataPath('/srv/~pz', home, 'linux')).toBe('/srv/~pz')
+    expect(expandDataPath('~pz', home, 'linux')).toBe('~pz')
+    expect(expandDataPath('%USERPROFILE%\\Zomboid\\', home, 'linux')).toBe('/home/me/Zomboid')
+    expect(expandDataPath('/', home, 'linux')).toBe('/')
+  })
+
+  it('tells folders apart by case', () => {
+    expect(sameFolder('/home/me/Zomboid/', '/home/me/Zomboid', 'linux')).toBe(true)
+    expect(sameFolder('/home/me/zomboid', '/home/me/Zomboid', 'linux')).toBe(false)
+    const profiles = [
+      { id: 'a', worldSavePath: '' },
+      { id: 'b', worldSavePath: '~/Zomboid/' },
+      { id: 'c', worldSavePath: '/home/me/zomboid' },
+    ]
+    expect(sharingWith(profiles[0], profiles, home, 'linux').map(p => p.id)).toEqual(['b'])
+  })
+
+  it('uses forward slashes inside the data folder', () => {
+    expect(backupsFolder('Base', 'linux')).toBe('pzm-backups/Base')
+    expect(serverFiles('Base', 'linux')).toEqual(expect.arrayContaining(['Server/Base.ini', 'Saves/Multiplayer/Base', 'db/Base.db', 'mods']))
   })
 })

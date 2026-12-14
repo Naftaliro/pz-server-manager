@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { hostOS } from '../shared/platform'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  // which OS this is ('windows' or 'linux'), for the words and paths the window shows
+  platform: { os: hostOS(process.platform) },
+
   // Window controls
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
@@ -12,6 +16,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   shell: {
     openExternal: (url: string) => ipcRenderer.send('shell:openExternal', url),
     openPath: (path: string) => ipcRenderer.invoke('shell:openPath', path),
+    openAppData: () => ipcRenderer.invoke('shell:openAppData'),
   },
 
   system: {

@@ -3,6 +3,7 @@ import { Server, FolderOpen, ArrowRight, CheckCircle, HardDrive, Shield, Globe, 
 import { useAppStore } from '../store/useAppStore'
 import InstallRunner from '../components/InstallRunner'
 import PlayitSetup from '../components/PlayitSetup'
+import { isLinux, fallbackServerDir, fallbackSteamCmdDir } from '../lib/platform'
 
 type Step = 'welcome' | 'install' | 'finish'
 
@@ -11,7 +12,7 @@ type Step = 'welcome' | 'install' | 'finish'
 export default function Setup() {
   const { settings, setSettings, setActiveView } = useAppStore()
   const [step, setStep] = useState<Step>('welcome')
-  const [serverDir, setServerDir] = useState(settings?.serverInstallPath || 'C:\\PZServer')
+  const [serverDir, setServerDir] = useState(settings?.serverInstallPath || fallbackServerDir())
   const [alreadyThere, setAlreadyThere] = useState(false)
   const [steamDir, setSteamDir] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -132,7 +133,7 @@ export default function Setup() {
             ) : (
               <div className="card p-4">
                 <InstallRunner
-                  steamcmdDir={settings?.steamcmdDir || 'C:\\PZServerManager\\steamcmd'}
+                  steamcmdDir={settings?.steamcmdDir || fallbackSteamCmdDir()}
                   serverDir={serverDir}
                   buildVersion="b42"
                   mode="install"
@@ -152,7 +153,12 @@ export default function Setup() {
               <p className="text-sm text-pz-subtext mt-1">Two quick things so your friends can actually get in. You can skip both and do them later in App settings.</p>
             </div>
 
-            <div className="card p-4 space-y-2">
+            {isLinux() ? (
+              <div className="card p-4 space-y-2">
+                <h3 className="text-sm font-semibold text-pz-text flex items-center gap-2"><Shield size={14} /> Firewall</h3>
+                <p className="text-xs text-pz-subtext">Most Linux desktops don't block the server, so there's usually nothing to do. If you turned on a firewall, App settings has the command that opens the server's ports.</p>
+              </div>
+            ) : <div className="card p-4 space-y-2">
               <h3 className="text-sm font-semibold text-pz-text flex items-center gap-2"><Shield size={14} /> Allow it through Windows Firewall</h3>
               {firewallDone ? (
                 <p className="text-sm text-pz-green flex items-center gap-2"><CheckCircle size={14} /> Done</p>
@@ -165,7 +171,7 @@ export default function Setup() {
                   {fwMsg && <p className="text-xs text-pz-yellow">{fwMsg}</p>}
                 </>
               )}
-            </div>
+            </div>}
 
             <div className="card p-4 space-y-2">
               <h3 className="text-sm font-semibold text-pz-text flex items-center gap-2"><Globe size={14} /> Friends outside your house?</h3>

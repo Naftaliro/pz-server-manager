@@ -7,6 +7,7 @@ import { PRESETS, loadPresets, applyPreset as presetOver } from '../lib/presets'
 import type { PresetKey } from '../lib/presets'
 import { patchProfile, RECOMMENDED_MEMORY_MB, getServerName, dataPath } from '../lib/profile'
 import { useLeaveGuard } from '../lib/leaveGuard'
+import { isLinux, osPath, osText } from '../lib/platform'
 import type { SettingsTree } from '../../shared/gameConfig'
 
 // The settings normal people actually change. Everything else is one click away under "More settings".
@@ -182,8 +183,8 @@ export default function SettingsPanel({ profile }: { profile: ServerProfile }) {
           <Toggle label="Start when Knox Launcher opens" hint="The server comes up by itself whenever the app opens." value={form.startWithApp} onChange={v => set('startWithApp', v)} />
           {form.startWithApp && withWindows === false && (
             <p className="text-xs text-pz-subtext -mt-2 pl-[3.25rem]">
-              To have it back up after the PC restarts, also{' '}
-              <button onClick={async () => setWithWindows(await window.electronAPI.system.startWithWindows(true))} className="text-pz-green underline">start Knox Launcher with Windows</button>.
+              To have it back up after the {osText().machine} restarts, also{' '}
+              <button onClick={async () => setWithWindows(await window.electronAPI.system.startWithWindows(true))} className="text-pz-green underline">{isLinux() ? 'start Knox Launcher when you log in' : 'start Knox Launcher with Windows'}</button>.
             </p>
           )}
           <Toggle label="Restart if it crashes" hint="Brings the server back by itself if it stops unexpectedly (gives up after 3 crashes in 30 minutes)." value={form.autoRestart} onChange={v => set('autoRestart', v)} />
@@ -238,7 +239,7 @@ export default function SettingsPanel({ profile }: { profile: ServerProfile }) {
         <Card title="Performance">
           <Field
             label={`Memory: ${(form.memory / 1024).toFixed(form.memory % 1024 ? 1 : 0)} GB`}
-            hint={`This PC has ${Math.round(totalMem / 1024)} GB. ${RECOMMENDED_MEMORY_MB / 1024} GB is good for most servers, more if you have lots of mods. Leave some for Windows (and your own game, if you play on this PC).`}
+            hint={`This ${osText().machine} has ${Math.round(totalMem / 1024)} GB. ${RECOMMENDED_MEMORY_MB / 1024} GB is good for most servers, more if you have lots of mods. Leave some for ${isLinux() ? 'the system' : 'Windows'} (and your own game, if you play on this ${osText().machine}).`}
           >
             <input type="range" min={2048} max={memMax} step={1024} value={Math.min(form.memory, memMax)} onChange={e => set('memory', Number(e.target.value))} className="w-full" />
           </Field>
@@ -375,7 +376,7 @@ function DataFolderCard({ profile, running }: { profile: ServerProfile; running:
       <ConfirmDialog
         isOpen={confirm}
         title="Give this server its own folder?"
-        message={`Its world, settings, player list, the app's backups of it and your local mods get copied into Zomboid\\Knox servers\\${getServerName(profile)}. The app checks the copy is complete before it switches over, and the originals stay where they are.`}
+        message={`Its world, settings, player list, the app's backups of it and your local mods get copied into ${osPath('Zomboid', 'Knox servers', getServerName(profile))}. The app checks the copy is complete before it switches over, and the originals stay where they are.`}
         confirmLabel="Copy and switch"
         onConfirm={move}
         onCancel={() => setConfirm(false)}

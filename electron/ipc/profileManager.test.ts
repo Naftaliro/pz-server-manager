@@ -52,7 +52,7 @@ describe('a new server makes its own secrets', () => {
 describe('a new server gets its own data folder', () => {
   it('in Zomboid\\Knox servers, unless one was picked', async () => {
     const p = await save({ id: '', name: 'Folder Test', mods: [], port: 16271, iniSettings: {} })
-    expect(p.worldSavePath).toBe('%USERPROFILE%\\Zomboid\\Knox servers\\Folder_Test')
+    expect(p.worldSavePath).toBe(process.platform === 'win32' ? '%USERPROFILE%\\Zomboid\\Knox servers\\Folder_Test' : '~/Zomboid/Knox servers/Folder_Test')
     const picked = await save({ id: '', name: 'Picked', mods: [], port: 16273, worldSavePath: 'D:\\PZData', iniSettings: {} })
     expect(picked.worldSavePath).toBe('D:\\PZData')
   })

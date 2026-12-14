@@ -6,17 +6,23 @@ import fs from 'fs'
 import originalFs from 'original-fs'
 import path from 'path'
 import { spawn, execFile } from 'child_process'
+import { createHash } from 'crypto'
 import {
   updateScript, updaterWindowCommand, uninstallersFor, APP_EXE_NAMES, INSTALLER_UPDATE_ARGS, isNsisInstaller,
   RELEASE_SIGNER, signatureQueryScript, signedByUs, folderSignaturesScript, updatePackageProblem, expandArchiveScript, psJson,
   type SignatureInfo,
 } from './winScripts'
 import { redirectTarget } from './httpsOnly'
+import { IS_WINDOWS } from '../platform'
+import { isAppImage, parseChecksums, childEnv } from '../platform/linuxCore'
 
 const GITHUB_OWNER = 'Naftaliro'
 const GITHUB_REPO = 'pz-server-manager'
 const RELEASE_ZIP_URL = new RegExp(`^https://github\\.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/[^/]+/[^/\\\\]+\\.zip$`, 'i')
 const RELEASE_EXE_URL = new RegExp(`^https://github\\.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/[^/]+/[^/\\\\]+\\.exe$`, 'i')
+const RELEASE_APPIMAGE_URL = new RegExp(`^https://github\\.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/[^/]+/[^/\\\\]+\\.AppImage$`)
+// the checksums the release build wrote for every file in the release (.github/workflows/build.yml)
+export const CHECKSUMS_ASSET = 'SHA256SUMS.txt'
 
 // Installed with the setup exe (so Windows "Apps & features" knows the version) or the
 // portable zip. Updates go the same way they came in
@@ -353,6 +359,102 @@ async function installWithSetup(downloadUrl: string, assetName: string): Promise
   return { success: true }
 }
 
+// ── Linux: the AppImage replaces itself ──────────────────────────────────────
+//
+// The AppImage is one file, so the update is: download the new one next to it, check it, and
+// swap it in. Linux has no code signing like Windows' to check, so the check is the release's
+// own SHA256SUMS.txt, written by the same GitHub Actions run that built the AppImage:
+//   1. Only this repo's release downloads, a plain file name, and only when running as an AppImage
+//   2. Download the new AppImage into the same folder (so the swap is one rename) and the checksums
+//   3. Check it's an AppImage and its SHA-256 is the one in SHA256SUMS.txt
+//   4. Make it a program, rename it over the running one (which keeps running from its own
+//      copy until it closes), then start the new one once this one has quit
+
+// The AppImage file this copy runs from, null when it isn't one
+export function runningAppImage(): string | null {
+  const p = process.env.APPIMAGE
+  if (IS_WINDOWS || !app.isPackaged || !p || !path.isAbsolute(p)) return null
+  try { return fs.statSync(p).isFile() ? p : null } catch { return null }
+}
+
+function sha256File(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    fs.createReadStream(file).on('data', d => hash.update(d)).on('error', reject).on('end', () => resolve(hash.digest('hex')))
+  })
+}
+
+async function installAppImage(downloadUrl: string, assetName: string): Promise<{ success: boolean; message?: string }> {
+  const manual = 'Please update manually from the GitHub releases page.'
+  if (!RELEASE_APPIMAGE_URL.test(downloadUrl) || !/^[\w.-]+\.AppImage$/.test(assetName) || path.posix.basename(downloadUrl) !== assetName) {
+    return { success: false, message: `That download isn't one of this app's releases. ${manual}` }
+  }
+  const target = runningAppImage()
+  if (!target) return { success: false, message: `This copy isn't the AppImage, so it can't update itself. ${manual}` }
+
+  const dir = path.dirname(target)
+  const partial = path.join(dir, `.${path.basename(target)}.update`)
+  const tempDir = path.join(app.getPath('temp'), 'knox-launcher-update')
+  const sumsPath = path.join(tempDir, CHECKSUMS_ASSET)
+  const cleanup = () => { try { fs.rmSync(partial, { force: true }) } catch { /* gone */ } cleanTempDir(tempDir) }
+  try {
+    fs.accessSync(dir, fs.constants.W_OK)
+  } catch {
+    return { success: false, message: `Knox Launcher can't write to the folder it's in (${dir}), so it can't replace itself. ${manual}` }
+  }
+
+  cleanup()
+  try {
+    fs.mkdirSync(tempDir, { recursive: true })
+    safeSend('updater:progress', { stage: 'Downloading update...', pct: 0 })
+    await downloadFile(downloadUrl, partial, (pct) => safeSend('updater:progress', { stage: 'Downloading update...', pct }))
+    // the checksums file sits next to it in the same release
+    await downloadFile(downloadUrl.slice(0, -assetName.length) + CHECKSUMS_ASSET, sumsPath, () => undefined)
+  } catch (err) {
+    cleanup()
+    return { success: false, message: `Download failed: ${(err as Error).message}` }
+  }
+
+  safeSend('updater:progress', { stage: 'Checking the download...', pct: 100 })
+  try {
+    const head = Buffer.alloc(16)
+    const fd = fs.openSync(partial, 'r')
+    const n = fs.readSync(fd, head, 0, head.length, 0)
+    fs.closeSync(fd)
+    if (!isAppImage(head.subarray(0, n))) {
+      cleanup()
+      return { success: false, message: `The download isn't an AppImage. ${manual}` }
+    }
+    const want = parseChecksums(fs.readFileSync(sumsPath, 'utf-8')).get(assetName)
+    if (!want) {
+      cleanup()
+      return { success: false, message: `The release doesn't list a checksum for ${assetName}, so it wasn't installed. ${manual}` }
+    }
+    if ((await sha256File(partial)) !== want) {
+      cleanup()
+      return { success: false, message: `The download doesn't match the release's checksum, so it wasn't installed. ${manual}` }
+    }
+    fs.chmodSync(partial, 0o755)
+    fs.renameSync(partial, target)
+  } catch (err) {
+    cleanup()
+    return { success: false, message: `Couldn't put the update in place: ${(err as Error).message}. ${manual}` }
+  }
+  cleanTempDir(tempDir)
+
+  // waits for this copy's PID to go (the new one would otherwise find it still open and hand
+  // over to it), then starts the new AppImage. The paths go in as arguments, not as script text
+  try {
+    spawn('/bin/sh', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; exec "$0"', target, String(process.pid)], {
+      detached: true, stdio: 'ignore', env: childEnv(process.env),
+    }).unref()
+  } catch { /* the update is in, it just won't start by itself */ }
+  setTimeout(() => {
+    try { app.quit() } catch { /* ignore */ }
+  }, 1500)
+  return { success: true }
+}
+
 // ── IPC handlers ──────────────────────────────────────────────────────────────
 
 export function setupUpdaterHandlers() {
@@ -378,7 +480,11 @@ export function setupUpdaterHandlers() {
         release.assets.find(a => a.name.endsWith('.zip')) ||
         null
       const setup = release.assets.find(a => /-Setup-[\d.]+\.exe$/i.test(a.name)) || null
-      const asset = (isInstalledCopy() && setup) || zip
+      // Linux: the AppImage replaces itself; any other copy (the .deb, a dev build) gets the
+      // release page, where the new .deb is
+      const asset = IS_WINDOWS
+        ? (isInstalledCopy() && setup) || zip
+        : (runningAppImage() && release.assets.find(a => /x86_64\.AppImage$/.test(a.name) && RELEASE_APPIMAGE_URL.test(a.browser_download_url))) || null
 
       const info: UpdateInfo = {
         available: isNewer,
@@ -418,6 +524,7 @@ export function setupUpdaterHandlers() {
     if (!downloadUrl || !assetName) {
       return { success: false, message: 'No download URL provided. Please update manually from the GitHub releases page.' }
     }
+    if (!IS_WINDOWS) return installAppImage(downloadUrl, assetName)
     if (/\.exe$/i.test(assetName)) return installWithSetup(downloadUrl, assetName)
     // only ever install a zip from this repo's own releases (what updater:check hands out)
     if (!RELEASE_ZIP_URL.test(downloadUrl) || !/^[\w. -]+\.zip$/i.test(assetName)) {

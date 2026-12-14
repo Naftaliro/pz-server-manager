@@ -1,5 +1,4 @@
 import { ipcMain, BrowserWindow } from 'electron'
-import { spawn, execFile, ChildProcess } from 'child_process'
 import { join } from 'path'
 import { existsSync, writeFileSync, mkdirSync, readFileSync, statSync, openSync, readSync, closeSync, unlinkSync } from 'fs'
 import { readdir, readFile } from 'fs/promises'
@@ -25,11 +24,10 @@ import { firewallStatus } from './network'
 import { notify, escapeDiscord, DISCORD_COLORS } from './discord'
 import { backupBeforeStart, serverUp, serverDown, whileDownForRestart } from './backups'
 import { mergeIni, mergeSandbox, isGameWritten, type SettingsTree } from '../../shared/gameConfig'
-import { patchStartBat, launcherScript, serverWindowCommand, sendKeysScript, PS_UTF8_OUTPUT, psJson } from './winScripts'
 import { takeLines } from './logTail'
-import { resolveDataPath, setupDataFolderHandlers } from './dataFolder'
+import { resolveDataPath, setupDataFolderHandlers, sharingWith, sameFolder } from './dataFolder'
 import { syncLocalMods } from './localMods'
-import { sharingWith, sameFolder } from '../../shared/dataFolder'
+import { platform, facts, text } from '../platform'
 import { StartWatch, quotedScriptLine, startFailureHint, requiredModHint, isProgressLine, type StartFailure } from './serverLog'
 import { startBlocker } from './busy'
 import { folderSize } from './folderSize'
@@ -142,159 +140,24 @@ function writeProfileSandbox(serverName: string, dataPath: string, profile: Serv
 }
 
 // ---------------------------------------------------------------------------
-// Make a copy of StartServer64.bat we can tweak every launch (see patchStartBat).
-// Regenerated on every start so Steam updates to the real bat still apply.
+// Process helpers. Finding, watching and stopping the server's process is done differently
+// on each OS (electron/platform): always by PID, never by a program's name
 // ---------------------------------------------------------------------------
-function writePatchedStartBat(serverDir: string, serverName: string, memoryMb?: number): string {
-  const original = readFileSync(join(serverDir, 'StartServer64.bat'), 'utf-8')
-  const name = `_pzm_StartServer64_${serverName}.bat`
-  writeFileSync(join(serverDir, name), patchStartBat(original, memoryMb))
-  return name
-}
-
-// QuickEdit is on by default in console windows. One click inside the server window
-// puts it in "Select" mode, which blocks every write to the console, so java freezes
-// on its next log line (players get a black screen, then can't reconnect).
-// Windows reads per-title console settings from HKCU\Console\<title> when `start "<title>"`
-// creates the window, so this turns QuickEdit off for the server window only.
-// (Calling SetConsoleMode from a helper inside the bat doesn't stick, powershell restores it on exit.)
-function disableQuickEdit(windowTitle: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    execFile(
-      'reg.exe',
-      ['add', `HKCU\\Console\\${windowTitle}`, '/v', 'QuickEdit', '/t', 'REG_DWORD', '/d', '0', '/f'],
-      { timeout: 5000, windowsHide: true },
-      (err) => resolve(!err)
-    )
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Process helpers
-// ---------------------------------------------------------------------------
-
-// one process as Get-CimInstance ... | ConvertTo-Json gives it (one alone isn't in a list)
-type ProcRow = { ProcessId: number; CommandLine: string | null; CreationDate?: string }
-
-// wmic got removed in newer Windows 11 builds, so ask CIM through powershell.
-// Returns every java process that has a -servername, keyed by that name.
-function findServerPids(): Promise<Map<string, number>> {
-  return new Promise((resolve) => {
-    const script = `${PS_UTF8_OUTPUT} Get-CimInstance Win32_Process -Filter "Name LIKE 'java%.exe'" | Select-Object ProcessId,CommandLine,CreationDate | ConvertTo-Json -Compress`
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: 15000, windowsHide: true },
-      (err, stdout) => {
-        const result = new Map<string, number>()
-        if (err || !stdout || !stdout.trim()) return resolve(result)
-        try {
-          const parsed = psJson(stdout) as ProcRow | ProcRow[]
-          const procs: Array<{ ProcessId: number; CommandLine: string | null; CreationDate?: string }> = Array.isArray(parsed) ? parsed : [parsed]
-          // with two copies of one server running, the first one started is the one that
-          // got the ports, so lowest creation time wins
-          const created = new Map<string, number>()
-          for (const p of procs) {
-            const match = (p.CommandLine || '').match(/-servername\s+"?([^"\s]+)"?/i)
-            if (!match) continue
-            const at = Number(String(p.CreationDate || '').match(/\d+/)?.[0] || Infinity)
-            if (!result.has(match[1]) || at < (created.get(match[1]) ?? Infinity)) {
-              result.set(match[1], p.ProcessId)
-              created.set(match[1], at)
-            }
-          }
-        } catch { /* bad json, treat as none */ }
-        resolve(result)
-      }
-    )
-  })
-}
+const findServerPids = () => platform.findServerPids()
 
 async function findServerPid(serverName: string): Promise<number | null> {
   // exact match so "Server1" doesn't grab "Server10"
   return (await findServerPids()).get(serverName) ?? null
 }
 
-// Asks Windows directly instead of running tasklist: tasklist can take more than a few
-// seconds on a busy PC, and a slow answer used to count as "the server died", which
-// set off an auto-restart and a second copy of a server that was still loading
-function isPidAlive(pid: number): Promise<boolean> {
-  try {
-    process.kill(pid, 0)
-    return Promise.resolve(true)
-  } catch (e) {
-    // EPERM = it exists, we just can't signal it
-    return Promise.resolve((e as NodeJS.ErrnoException).code === 'EPERM')
-  }
-}
-
-// The console window java runs in: `start` runs our launcher as `cmd /K`, which
-// would otherwise sit at a prompt after the server is gone. Only returns the parent
-// if it really is our launcher, so we never close some other cmd window.
-function findLauncherWindowPid(javaPid: number): Promise<number | null> {
-  return new Promise((resolve) => {
-    const script = `${PS_UTF8_OUTPUT} $p = Get-CimInstance Win32_Process -Filter "ProcessId=${javaPid}"; if ($p) { Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)" | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress }`
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: 15000, windowsHide: true },
-      (err, stdout) => {
-        if (err || !stdout || !stdout.trim()) return resolve(null)
-        try {
-          const parent: { ProcessId: number; Name: string; CommandLine: string | null } = psJson(stdout) as typeof parent
-          const ours = /^cmd\.exe$/i.test(parent.Name) && /_pzm_launch_/i.test(parent.CommandLine || '')
-          resolve(ours ? parent.ProcessId : null)
-        } catch { resolve(null) }
-      }
-    )
-  })
-}
-
-// Every console window of ours for this server, found by the launcher it runs
-// (_pzm_launch_<name>.bat, so "Server1" never matches "Server10"). Works after java is gone too
-function findLauncherWindows(serverName: string): Promise<number[]> {
-  return new Promise((resolve) => {
-    const script = `${PS_UTF8_OUTPUT} Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress`
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: 15000, windowsHide: true },
-      (err, stdout) => {
-        if (err || !stdout || !stdout.trim()) return resolve([])
-        try {
-          const parsed = psJson(stdout) as ProcRow | ProcRow[]
-          const procs: Array<{ ProcessId: number; CommandLine: string | null }> = Array.isArray(parsed) ? parsed : [parsed]
-          const launcher = `_pzm_launch_${serverName}.bat`.toLowerCase()
-          resolve(procs.filter(p => (p.CommandLine || '').toLowerCase().includes(launcher)).map(p => p.ProcessId))
-        } catch { resolve([]) }
-      }
-    )
-  })
-}
+const isPidAlive = (pid: number) => platform.isPidAlive(pid)
+const killProcessTree = (pid: number) => platform.killTree(pid)
 
 // Close this server's old console windows (after a crash or a failed start), so they don't pile up
-async function closeLauncherWindows(serverName: string): Promise<void> {
-  for (const pid of await findLauncherWindows(serverName)) await killProcessTree(pid)
-}
+const closeLauncherWindows = (serverName: string) => platform.closeConsoleWindows(serverName)
 
-function killProcessTree(pid: number): Promise<void> {
-  return new Promise((resolve) => {
-    if (!Number.isInteger(pid) || pid <= 0) return resolve()
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 10000, windowsHide: true }, () => resolve())
-  })
-}
-
-// Last resort when RCON isn't answering: type into the console window.
-function sendKeysToWindow(serverName: string, text: string): Promise<void> {
-  return new Promise((resolve) => {
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-Command', sendKeysScript(`PZ Server - ${serverName}`, text)],
-      { timeout: 5000, windowsHide: true },
-      () => resolve()
-    )
-  })
-}
+// Last resort when RCON isn't answering: type into the server's console
+const sendKeysToWindow = (serverName: string, command: string) => platform.sendConsoleCommand(serverName, command)
 
 function rconFor(profileId: string, command: string, timeoutMs?: number): Promise<string> {
   const profile = getProfile(profileId)
@@ -455,9 +318,12 @@ function attach(profileId: string, srv: ServerProcess, pid: number) {
       // gone before it finished loading: starting it again would only fail the same way
       if (srv.status === 'starting') {
         const last = srv.watch.lastError()
+        // where there's no window to read it in (Linux), what it printed goes in the console
+        const printed = platform.lastOutput(srv.serverName, srv.serverDir)
+        printed.forEach(l => emitConsoleOutput(profileId, l))
         void failStart(profileId, srv, {
-          hint: `The server closed while it was starting${last ? `. The last error in its log: ${last.text}` : ''}. Its window stays open in the taskbar in case it says more.`,
-          line: last?.text || srv.lastNote,
+          hint: `The server closed while it was starting${last ? `. The last error in its log: ${last.text}` : ''}. ${platform.outputHint(srv.serverName, srv.serverDir, 'closed')}`,
+          line: last?.text || printed[printed.length - 1] || srv.lastNote,
           fix: 'open-console',
           keepWindow: true,
         })
@@ -468,6 +334,7 @@ function attach(profileId: string, srv: ServerProcess, pid: number) {
       if (crashed) handleCrash(profileId)
       return
     }
+    platform.trimOutput(srv.serverName, srv.serverDir)
     if (srv.status !== 'starting') return
     if (++rconChecks % 3 === 0) {
       try {
@@ -858,7 +725,7 @@ async function preflight(profileId: string): Promise<PreflightIssue[]> {
   // memory
   const totalMb = Math.floor(os.totalmem() / 1024 / 1024)
   if (profile.memory > totalMb - 2048) {
-    issues.push({ level: 'error', message: `Memory is set to ${profile.memory} MB but this PC only has ${totalMb} MB. Lower it in Settings.`, fix: 'open-settings' })
+    issues.push({ level: 'error', message: `Memory is set to ${profile.memory} MB but this ${text.machine} only has ${totalMb} MB. Lower it in Settings.`, fix: 'open-settings' })
   } else if (profile.buildVersion !== 'b41' && profile.memory < 4096) {
     issues.push({ level: 'warning', message: `Only ${profile.memory} MB of memory. B42 servers really want 8192 MB or more.`, fix: 'open-settings' })
   }
@@ -908,7 +775,7 @@ async function preflight(profileId: string): Promise<PreflightIssue[]> {
   // game's own backups rotate across both). The app leaves the running one's log alone, but
   // the game starts server-console.txt over when the second one starts, so this stops Start
   // (with "Start anyway")
-  const sharing = sharingWith(profile, listProfiles(), process.env).filter(p => runningServers.has(p.id))
+  const sharing = sharingWith(profile, listProfiles()).filter(p => runningServers.has(p.id))
   for (const other of sharing) {
     issues.push({
       level: 'error',
@@ -1022,7 +889,7 @@ async function startServer(profileId: string, opts: { withoutBackup?: boolean } 
     }
 
     const serverDir = profile.serverInstallPath
-    if (!existsSync(join(serverDir, 'StartServer64.bat'))) {
+    if (!existsSync(join(serverDir, facts.serverLauncher))) {
       return { success: false, message: 'Server files not found. Install the server first.' }
     }
 
@@ -1036,13 +903,9 @@ async function startServer(profileId: string, opts: { withoutBackup?: boolean } 
     const serverName = getServerName(profile)
     const adminPassword = profile.adminPassword || 'admin'
     const dataPath = resolveDataPath(profile.worldSavePath)
-    // both go inside "..." in the launcher, where a quote would end them early
-    if (/["\r\n]/.test(adminPassword)) {
-      return { success: false, message: 'The admin password can\'t have a " in it. Change it in the server settings and start again.' }
-    }
-    if (/["\r\n]/.test(dataPath)) {
-      return { success: false, message: 'The world save folder can\'t have a " in it. Change it in the server settings and start again.' }
-    }
+    // what can't go on the server's command line (Windows: a " in either, see winScripts)
+    const cantLaunch = platform.launchProblem({ adminPassword, dataPath })
+    if (cantLaunch) return { success: false, message: cantLaunch }
     const launchMode = profile.launchMode || 'managed'
     emitConsoleOutput(profileId, `[Knox] Launch mode: ${launchMode}`)
     emitConsoleOutput(profileId, `[Knox] Data path: ${dataPath}`)
@@ -1067,24 +930,9 @@ async function startServer(profileId: string, opts: { withoutBackup?: boolean } 
       emitConsoleOutput(profileId, `[Knox] Passthrough mode — using existing config files as-is`)
     }
 
-    let startBatName = 'StartServer64.bat'
-    try {
-      startBatName = writePatchedStartBat(serverDir, serverName, launchMode === 'managed' ? profile.memory : undefined)
-      if (launchMode === 'managed' && profile.memory) emitConsoleOutput(profileId, `[Knox] Memory: ${profile.memory} MB`)
-    } catch (e) {
-      emitConsoleOutput(profileId, `[Knox] ⚠ Couldn't patch StartServer64.bat, using stock one: ${e instanceof Error ? e.message : String(e)}`)
-    }
-
     // local mods it uses that are only in the shared Zomboid\mods yet
     const synced = await syncLocalMods(profile).catch(() => [])
     if (synced.length) emitConsoleOutput(profileId, `[Knox] ✓ Copied local mods into this server's folder: ${synced.join(', ')}`)
-
-    // -cachedir always, so the game uses this server's data folder (world, db, log, its own
-    // backups) and nothing else, whatever its default is
-    const launcherPath = join(serverDir, `_pzm_launch_${serverName}.bat`)
-    writeFileSync(launcherPath, launcherScript({
-      serverName, serverDir, startBat: startBatName, adminPassword, cacheDir: dataPath,
-    }))
 
     // before this game build gets its hands on the world (it converts older worlds for good).
     // No backup before a version change: not without the user saying so
@@ -1114,26 +962,19 @@ async function startServer(profileId: string, opts: { withoutBackup?: boolean } 
     // a window left open by the last crash or failed start has been read by now
     await closeLauncherWindows(serverName)
 
-    const windowTitle = `PZ Server - ${serverName}`
-    if (!(await disableQuickEdit(windowTitle))) {
-      emitConsoleOutput(profileId, `[Knox] ⚠ Couldn't turn off QuickEdit. Clicking inside the server window will freeze it, press Esc if that happens.`)
-    }
-
     // a rollback or update asked for while this start was getting ready goes first. From the
-    // spawn on the server counts as running, and those wait for it or stop it
+    // launch on the server counts as running, and those wait for it or stop it
     const late = startBlocker(profile) || (runningServers.has(profileId) ? 'Server is already running' : null)
     if (late) return { success: false, message: late }
 
-    // minimized so it stays out of the way but still shows up in the taskbar
-    // built as one verbatim string: node escapes quotes inside args as \" and `start`
-    // chokes on that, so the server silently never launched
-    const launch = serverWindowCommand(windowTitle, serverDir, launcherPath)
-    const proc: ChildProcess = spawn(
-      'cmd.exe',
-      [launch.args],
-      { cwd: serverDir, env: { ...process.env, ...launch.env }, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }
-    )
-    proc.unref()
+    // Windows: a patched copy of StartServer64.bat in a minimized window of its own.
+    // Linux: start-server.sh in the background (electron/platform). -cachedir always, so the
+    // game uses this server's data folder (world, db, log, its own backups) and nothing else
+    await platform.launchServer({
+      serverName, serverDir, dataPath, adminPassword,
+      memoryMb: launchMode === 'managed' ? profile.memory : undefined,
+      log: (line) => emitConsoleOutput(profileId, line),
+    })
 
     const srv: ServerProcess = {
       pid: null, status: 'starting', serverName, serverDir,
@@ -1155,7 +996,8 @@ async function startServer(profileId: string, opts: { withoutBackup?: boolean } 
       } else if (attempts < 45) {
         setTimeout(pollForPid, 2000)
       } else {
-        emitConsoleOutput(profileId, `[Knox] The server never started. Open its window in the taskbar to see why.`)
+        platform.lastOutput(serverName, serverDir).forEach(l => emitConsoleOutput(profileId, l))
+        emitConsoleOutput(profileId, `[Knox] The server never started. ${platform.outputHint(serverName, serverDir, 'never-started')}`)
         emitProblem(profileId, 'The server process never started.', 'Java process not found after 90 seconds')
         cleanup(profileId)
       }
@@ -1196,12 +1038,12 @@ async function stopServer(profileId: string): Promise<{ success: boolean; messag
 
   if (srv.pid) {
     // look it up now, once java is gone its parent can't be found anymore
-    const windowPid = await findLauncherWindowPid(srv.pid)
+    const windowPid = await platform.consoleWindowOf(srv.pid)
     try {
       await rconFor(profileId, 'quit', 4000)
     } catch {
-      emitConsoleOutput(profileId, `[Knox] RCON didn't answer, sending quit to the console window instead`)
-      await sendKeysToWindow(srv.serverName, 'quit')
+      emitConsoleOutput(profileId, `[Knox] RCON didn't answer, sending quit to ${facts.consoleWindow ? 'the console window' : 'its console'} instead`)
+      if (!(await sendKeysToWindow(srv.serverName, 'quit'))) emitConsoleOutput(profileId, `[Knox] Couldn't reach its console either. If it doesn't quit by itself it gets stopped without saving.`)
     }
 
     // give it time to save the world. One that gave up loading ("Server Terminated.") has
@@ -1302,8 +1144,8 @@ export function setupServerHandlers(mainWindow: BrowserWindow | null) {
       if (out) out.split(/\r?\n/).forEach(line => emitConsoleOutput(profileId, line))
       return { success: true, output: out }
     } catch {
-      await sendKeysToWindow(srv.serverName, command)
-      return { success: true, output: '' }
+      if (await sendKeysToWindow(srv.serverName, command)) return { success: true, output: '' }
+      return { success: false, message: "RCON isn't answering and the server's console can't be reached." }
     }
   })
 

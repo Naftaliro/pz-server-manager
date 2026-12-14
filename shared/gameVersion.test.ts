@@ -62,6 +62,12 @@ describe('app_info_print', () => {
   it('gives nothing for output without the app in it', () => {
     expect(parseBranches('Connecting anonymously to Steam Public...FAILED', '380870')).toEqual([])
   })
+
+  it('counts the Linux depots for a Linux server', () => {
+    const branches = parseBranches(APP_INFO, '380870', 'linux')
+    expect(branches.find(b => b.name === 'public')?.downloadBytes).toBe(1888501536 + 58205008)
+    expect(branches.find(b => b.name === '42.21')?.downloadBytes).toBe(1889184016)
+  })
 })
 
 describe('which branch an update uses', () => {

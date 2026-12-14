@@ -4,6 +4,7 @@ import {
   FileUp, Wrench, Info, ChevronDown, ChevronRight, Copy, RefreshCw, User,
 } from 'lucide-react'
 import { accountProblem, suggestPassword } from '../../shared/serverPack'
+import { osPath } from '../lib/platform'
 import { playerVersionCheck, type ClientGame } from '../../shared/gameVersion'
 
 // Play mode: join a friend's server with the same mods. The host sends a server pack
@@ -161,7 +162,7 @@ function ServerCard({ server, gameFound, game, onChange }: { server: PlayServer;
     setNote({
       tone: 'ok',
       text: `Installed ${r.installed?.length || 0} fix${r.installed?.length === 1 ? '' : 'es'}.`
-        + (r.backedUp?.length ? ` Your old copy was moved to Zomboid\\pzm-mod-backups, just in case.` : ''),
+        + (r.backedUp?.length ? ` Your old copy was moved to ${osPath('Zomboid', 'pzm-mod-backups')}, just in case.` : ''),
     })
     onChange()
   }

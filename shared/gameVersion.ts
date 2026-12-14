@@ -61,8 +61,9 @@ export function parseVdf(text: string): Vdf {
 
 const sub = (v: string | Vdf | undefined): Vdf | undefined => (v && typeof v === 'object' ? v : undefined)
 
-// The branches of one app, with build ids, descriptions and download sizes
-export function parseBranches(appInfo: string, appId: string): SteamBranch[] {
+// The branches of one app, with build ids, descriptions and download sizes. os: whose
+// download the sizes are for (a Windows server and a Linux one get different depots)
+export function parseBranches(appInfo: string, appId: string, os: 'windows' | 'linux' = 'windows'): SteamBranch[] {
   const start = appInfo.search(new RegExp(`"${appId}"\\s*\\{`))
   if (start === -1) return []
   const app = sub(parseVdf(appInfo.slice(start))[appId])
@@ -70,14 +71,14 @@ export function parseBranches(appInfo: string, appId: string): SteamBranch[] {
   const branches = sub(depots?.branches)
   if (!depots || !branches) return []
 
-  // the depots a Windows server downloads: no OS list, or windows in it. Redistributables
+  // the depots a server on that OS downloads: no OS list, or the OS in it. Redistributables
   // borrowed from other apps (depotfromapp) are shared by every branch
   const download: Record<string, number> = {}
   for (const [id, raw] of Object.entries(depots)) {
     const depot = sub(raw)
     if (!/^\d+$/.test(id) || !depot || depot.depotfromapp) continue
-    const os = String(sub(depot.config)?.oslist || '')
-    if (os && !os.split(',').includes('windows')) continue
+    const oslist = String(sub(depot.config)?.oslist || '')
+    if (oslist && !oslist.split(',').includes(os)) continue
     for (const [branch, m] of Object.entries(sub(depot.manifests) || {})) {
       const bytes = Number(sub(m)?.download)
       if (Number.isFinite(bytes)) download[branch] = (download[branch] || 0) + bytes

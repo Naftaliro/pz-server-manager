@@ -67,14 +67,14 @@ describe('scanWorkshopItem', () => {
     expect(m.requires).toEqual(['Newest'])
   })
 
-  it.runIf(process.platform === 'win32')('follows a linked mod folder like a real one', async () => {
+  it.runIf(process.platform === 'win32' || process.platform === 'linux')('follows a linked mod folder like a real one', async () => {
     const real = mkdtempSync(join(tmpdir(), 'pzm-linked-'))
     try {
       mkdirSync(join(real, '42'), { recursive: true })
       writeFileSync(join(real, '42', 'mod.info'), 'id=Linked')
       mkdirSync(join(dir, 'mods'), { recursive: true })
-      // a junction needs no admin, same as people linking a mod they're working on
-      symlinkSync(real, join(dir, 'mods', 'Linked'), 'junction')
+      // a junction (Windows, no admin needed) or a symlink (Linux), same as people linking a mod they're working on
+      symlinkSync(real, join(dir, 'mods', 'Linked'), process.platform === 'win32' ? 'junction' : 'dir')
       expect((await scanWorkshopItem(dir)).map(m => m.id)).toEqual(['Linked'])
     } finally {
       rmSync(real, { recursive: true, force: true })

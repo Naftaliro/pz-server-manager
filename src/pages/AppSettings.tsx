@@ -7,6 +7,8 @@ import PlayitSetup from '../components/PlayitSetup'
 import { triggerManualUpdateCheck } from '../components/UpdateBanner'
 import CopyDiagnosticsButton from '../components/CopyDiagnosticsButton'
 import ModBackupsCard from '../components/ModBackupsCard'
+import CommandBox from '../components/CommandBox'
+import { isLinux, osText, fallbackServerDir, fallbackSteamCmdDir, linuxFirewallCommands } from '../lib/platform'
 
 export default function AppSettings() {
   const { settings, setSettings, profiles } = useAppStore()
@@ -22,7 +24,7 @@ export default function AppSettings() {
   const [apiKey, setApiKey] = useState(settings?.steamApiKey || '')
   useEffect(() => { setApiKey(settings?.steamApiKey || '') }, [settings?.steamApiKey])
 
-  const serverDir = settings?.serverInstallPath || 'C:\\PZServer'
+  const serverDir = settings?.serverInstallPath || fallbackServerDir()
   const advanced = !!settings?.advancedMode
 
   const refreshInstalled = () => window.electronAPI.steamcmd.checkInstalled(serverDir).then(ok => {
@@ -157,7 +159,7 @@ export default function AppSettings() {
           </p>
           <InstallRunner
             key={`${serverDir}-${settings?.buildVersion}-${mode}-${serverUpdate?.chosenBranch || ''}`}
-            steamcmdDir={settings?.steamcmdDir || 'C:\\PZServerManager\\steamcmd'}
+            steamcmdDir={settings?.steamcmdDir || fallbackSteamCmdDir()}
             serverDir={serverDir}
             buildVersion={settings?.buildVersion || 'b42'}
             mode={mode}
@@ -171,7 +173,7 @@ export default function AppSettings() {
           <PlayitSetup />
         </div>
 
-        <div className="card p-5 space-y-3">
+        {isLinux() || firewall?.unsupported ? <LinuxFirewallCard ports={firewall?.ports || []} /> : <div className="card p-5 space-y-3">
           <h3 className="section-title flex items-center gap-2"><Shield size={14} /> Windows Firewall</h3>
           {firewall?.upToDate ? (
             <>
@@ -206,7 +208,7 @@ export default function AppSettings() {
             </>
           )}
           {fwMsg && <p className="text-xs text-pz-yellow">{fwMsg}</p>}
-        </div>
+        </div>}
 
         <div className="card p-5 space-y-3">
           <h3 className="section-title flex items-center gap-2"><KeyRound size={14} /> Steam Web API key (optional)</h3>
@@ -290,7 +292,7 @@ export default function AppSettings() {
                   </button>
                 </div>
               </div>
-              <button onClick={() => window.electronAPI.shell.openPath('%APPDATA%\\pz-server-manager')} className="btn-outline text-xs">
+              <button onClick={() => window.electronAPI.shell.openAppData()} className="btn-outline text-xs">
                 <FolderOpen size={12} /> Open app data folder
               </button>
             </div>
@@ -313,7 +315,30 @@ export default function AppSettings() {
   )
 }
 
-// Start with Windows, so servers set to "Start when Knox Launcher opens" come back after a reboot
+// Linux: the app doesn't touch the firewall (that takes root). Most desktops don't have one on,
+// so this only says what to run for the two common ones if you do
+function LinuxFirewallCard({ ports }: { ports: number[] }) {
+  const cmds = linuxFirewallCommands(ports)
+  return (
+    <div className="card p-5 space-y-3">
+      <h3 className="section-title flex items-center gap-2"><Shield size={14} /> Firewall</h3>
+      <p className="text-sm text-pz-subtext">
+        Most Linux desktops don't block the server, so there's usually nothing to do here. If you turned on a firewall,
+        open the game ports{ports.length > 0 && <> (UDP {ports.join(', ')})</>} with the one you use. It asks for your password,
+        the app never does this for you.
+      </p>
+      {cmds && (
+        <>
+          <CommandBox label="ufw (Ubuntu, Mint, Pop!_OS)" command={cmds.ufw} />
+          <CommandBox label="firewalld (Fedora, openSUSE)" command={cmds.firewalld} />
+        </>
+      )}
+    </div>
+  )
+}
+
+// Start with Windows (on Linux: when you log in), so servers set to "Start when Knox Launcher
+// opens" come back after a reboot
 function StartupCard() {
   const { profiles, openServer } = useAppStore()
   const [on, setOn] = useState<boolean | null>(null)
@@ -333,7 +358,7 @@ function StartupCard() {
           <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-pz-text transition-transform ${on ? 'translate-x-5' : 'translate-x-0.5'}`} />
         </div>
         <div>
-          <div className="text-sm text-pz-text">Start Knox Launcher with Windows</div>
+          <div className="text-sm text-pz-text">{osText().startWithLogin}</div>
           <div className="text-xs text-pz-muted">It opens minimized when you log in. Daily restarts and mod update restarts only happen while the app is open.</div>
         </div>
       </button>

@@ -9,7 +9,7 @@ import { listProfiles, getServerName } from './profileManager'
 import { resolveDataPath } from './dataFolder'
 import { serverStatus } from './serverManager'
 import { whileBusy, oneAtATime } from './busy'
-import { sameFolder } from '../../shared/dataFolder'
+import { sameFolder } from './dataPaths'
 
 // One of the servers' own data folders, and a plain server name: a wipe deletes this folder,
 // so nothing the window sends can point it anywhere else (..\..\ or another drive)
