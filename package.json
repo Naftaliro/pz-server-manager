@@ -15,7 +15,7 @@
     "server-manager",
     "electron"
   ],
-  "author": "Naftaliro",
+  "author": "Mitchell Berg",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^24.9.0",
